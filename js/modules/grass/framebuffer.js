@@ -52,7 +52,7 @@ export class Framebuffer {
     // Current drawing position (for LINE)
     this.cursorX = 0;
     this.cursorY = 0;
-    // What the TV shows this frame (see beginFrame)
+    // Display buffer shown this frame (see beginFrame)
     this.shown = new Uint8Array(FB_WIDTH * FB_HEIGHT);
     this.ops = 0;
     this.lastOps = 0;
@@ -72,12 +72,10 @@ export class Framebuffer {
     this.patternOrigin = null;
   }
 
-  // The UV-1's TV showed the screen memory at whatever moment the beam passed,
-  // so a cursor drawn and then erased in XOR (lesson 7's DRAW, lesson 9's
-  // DISP CURS twice) flickered instead of vanishing. Each frame is shown as it
-  // stood after a random one of its drawing commands, or at its end, drawn
-  // from the number the last frame made. A frame that draws nothing is shown
-  // whole
+  // Snapshot screen memory at a random point during the frame's drawing
+  // commands (or at frame end), chosen from the previous frame's operation
+  // count. This keeps XOR cursors drawn and erased within one frame visible
+  // instead of vanishing. A frame that draws nothing displays memory as-is.
   beginFrame() {
     this.ops = 0;
     this.beamAt = 1 + Math.floor(Math.random() * (this.lastOps + 1));
@@ -99,13 +97,13 @@ export class Framebuffer {
 
   // Convert GRASS coords (-160..159, -100..100 with CENTER 0,0) to buffer
   // coords (0..319, 0..200)
-  toBufferX(zx) {
-    return (zx + this.centerX + 160) | 0;
+  toBufferX(gx) {
+    return (gx + this.centerX + 160) | 0;
   }
 
-  toBufferY(zy) {
+  toBufferY(gy) {
     // GRASS Y: -100 is bottom, +100 is top. Buffer: 0 is top, 200 is bottom.
-    return (100 - zy - this.centerY) | 0;
+    return (100 - gy - this.centerY) | 0;
   }
 
   // Convert buffer coords back to GRASS coords
@@ -118,8 +116,7 @@ export class Framebuffer {
   }
 
   // Every pixel a drawing command writes comes here, and goes through the
-  // modifiers (MIRROR, MULTI, ...) to screen memory. CLEAR doesn't, as on
-  // RT/1
+  // modifiers (MIRROR, MULTI, ...) to screen memory. CLEAR writes directly
   plot(bx, by, colormode) {
     this.plotAt(this.modifiers.length - 1, bx, by, colormode);
   }
@@ -135,8 +132,7 @@ export class Framebuffer {
     this.pixels[idx] = applyColormode(this.pixels[idx] & 3, colormode);
   }
 
-  // Set up a modifier, or give the one of its kind already set up its new
-  // values in the place it has (RT/1's CONDINSTALL)
+  // Set up a modifier, or update the one of its kind already in place
   setModifier(mod) {
     const i = this.modifiers.findIndex(m => m.kind === mod.kind);
     if (i >= 0) this.modifiers[i] = mod;
@@ -162,16 +158,16 @@ export class Framebuffer {
   }
 
   // Get pixel at GRASS coordinates (returns 2-bit value)
-  getPixel(zx, zy) {
-    const bx = this.toBufferX(zx);
-    const by = this.toBufferY(zy);
+  getPixel(gx, gy) {
+    const bx = this.toBufferX(gx);
+    const by = this.toBufferY(gy);
     if (!this.inBounds(bx, by)) return 0;
     return this.pixels[by * FB_WIDTH + bx] & 3;
   }
 
   // Set pixel at GRASS coordinates with colormode
-  setPixel(zx, zy, colormode) {
-    this.plot(this.toBufferX(zx), this.toBufferY(zy), colormode);
+  setPixel(gx, gy, colormode) {
+    this.plot(this.toBufferX(gx), this.toBufferY(gy), colormode);
   }
 
   // Set pixel at buffer coordinates with colormode
@@ -191,8 +187,8 @@ export class Framebuffer {
     this.pixels[by * FB_WIDTH + bx] = value & 3;
   }
 
-  // Clear the whole framebuffer to a color, 0 to 3 (CLEAR n, RT/1's
-  // graphclr), without the modifiers
+  // Clear the whole framebuffer to a color, 0 to 3 (CLEAR n), bypassing
+  // drawing modifiers
   clear(color = 0) {
     this.pixels.fill(color & 3);
     this._op();
@@ -238,19 +234,19 @@ export class Framebuffer {
   }
 
   // Draw a single point
-  point(zx, zy, colormode) {
-    this.setPixel(zx, zy, colormode);
+  point(gx, gy, colormode) {
+    this.setPixel(gx, gy, colormode);
     this._op();
   }
 
-  // Draw a line from current position to (zx, zy) using Bresenham's
-  // algorithm. A thickness over 1 (RT/1's fat lines) draws it with a round
-  // brush that wide, each pixel once
-  line(zx, zy, colormode, thickness = 1) {
+  // Draw a line from current position to (gx, gy) using Bresenham's
+  // algorithm. A thickness over 1 draws it with a round brush that wide,
+  // plotting each pixel once
+  line(gx, gy, colormode, thickness = 1) {
     let x0 = this.toBufferX(this.cursorX);
     let y0 = this.toBufferY(this.cursorY);
-    const x1 = this.toBufferX(zx);
-    const y1 = this.toBufferY(zy);
+    const x1 = this.toBufferX(gx);
+    const y1 = this.toBufferY(gy);
 
     const dx = Math.abs(x1 - x0);
     const dy = Math.abs(y1 - y0);
@@ -274,15 +270,14 @@ export class Framebuffer {
     if (keys) this.plotSet(keys, colormode);
 
     // Update cursor to endpoint
-    this.cursorX = zx;
-    this.cursorY = zy;
+    this.cursorX = gx;
+    this.cursorY = gy;
     this._op();
   }
 
   // Draw an ellipse (GRASS coords: center + radii) by the midpoint algorithm,
-  // as RT/1's stefcirc() drew circles: a closed outline, so FILL stays inside
-  // it. The four quarters meet on the axes, so the pixels are gathered first
-  // and each drawn once: in XOR a pixel drawn twice would vanish
+  // producing a closed outline so FILL stays inside it. Pixels are gathered
+  // first and each drawn once so XOR pixels on the axes do not cancel out
   circle(cx, cy, rx, ry, colormode, fill = false) {
     const bcx = this.toBufferX(cx);
     const bcy = this.toBufferY(cy);
@@ -353,7 +348,7 @@ export class Framebuffer {
   }
 
   // A closed shape through buffer points [[x, y], ...], each joined to the
-  // next and the last to the first (RT/1's POLYGON, RBOX, ELLIPSE). Every
+  // next and the last to the first (used by POLYGON, RBOX, ELLIPSE). Every
   // pixel is drawn once, so an XOR shape is whole. A width over 1 draws the
   // outline with a round brush that wide; fill draws the inside too, by the
   // even-odd rule, so a shape that crosses itself has holes where it would
@@ -395,14 +390,13 @@ export class Framebuffer {
     this._op();
   }
 
-  // FILL: seed fill of the area of one color around (zx, zy), joined across
-  // edges (not corners), found a run at a time as RT/1's TFILL did, then
-  // drawn in colormode. `pattern` keeps only lines `spacing` apart through
-  // the seed: 'L' across, 'V' up and down, 'D' and 'N' diagonal, 'C' both L
-  // and V. Returns -1 for a seed off the screen, as RT/1 did, else 1
-  fill(zx, zy, colormode, pattern = null, spacing = 1) {
-    const sx = this.toBufferX(zx);
-    const sy = this.toBufferY(zy);
+  // FILL: scanline seed fill of the area of one color around (gx, gy), joined
+  // across edges (not corners), then drawn in colormode. `pattern` keeps only
+  // lines `spacing` apart through the seed: 'L' across, 'V' up and down, 'D'
+  // and 'N' diagonal, 'C' both L and V. Returns -1 if off-screen, else 1
+  fill(gx, gy, colormode, pattern = null, spacing = 1) {
+    const sx = this.toBufferX(gx);
+    const sy = this.toBufferY(gy);
     if (!this.inBounds(sx, sy)) { this._op(); return -1; }
     const target = this.pixels[sy * FB_WIDTH + sx] & 3;
     const W = FB_WIDTH;
@@ -456,8 +450,8 @@ export class Framebuffer {
   }
 
   // Capture a region as a sprite (center + whole sizes, as BOX)
-  snap(zx, zy, xsize, ysize) {
-    const r = this.rect(zx, zy, xsize, ysize);
+  snap(gx, gy, xsize, ysize) {
+    const r = this.rect(gx, gy, xsize, ysize);
     if (!r) return { data: new Uint8Array(0), width: 0, height: 0 };
     const { minX, maxX, minY, maxY } = r;
 
@@ -475,18 +469,17 @@ export class Framebuffer {
   }
 
   // Blit a sprite to the framebuffer
-  display(sprite, zx, zy, displayMode) {
-    const bcx = this.toBufferX(zx);
-    const bcy = this.toBufferY(zy);
+  display(sprite, gx, gy, displayMode) {
+    const bcx = this.toBufferX(gx);
+    const bcy = this.toBufferY(gy);
     // Center the sprite on the given position
     const startX = bcx - Math.floor(sprite.width / 2);
     const startY = bcy - Math.floor(sprite.height / 2);
 
-    // Displaymodes 0-3 are the lessons' plop, XOR, OR and AND (two
-    // DISPLAYMODE 1s draw and erase). 4 and up keep FakeGRASS's colormode
-    // encoding, where 4, 8 and 12 are XOR, OR and AND. Each pixel of the snap
-    // is drawn as that operation with its own color, through the modifiers,
-    // as RT/1's DISPLAY was
+    // Displaymodes 0-3 are plop, XOR, OR and AND; 4 and up also decode
+    // colormode operation bits (4, 8 and 12 are XOR, OR and AND). Each sprite
+    // pixel is plotted with that operation and its own color through any
+    // active drawing modifiers
     const operation = displayMode < 4 ? displayMode & 3 : (displayMode >> 2) & 3;
     this.drawingSnap = true;
     try {

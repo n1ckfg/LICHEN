@@ -62,8 +62,8 @@ export function registerSystemCommands(interp) {
     return 1;
   }, 2);
 
-  // COMPILE macro, newname — Zgrass compiled for speed. Macros here always run
-  // interpreted, so this copies the macro to newname, which then runs the same
+  // COMPILE macro, newname — copy macro to newname (macros always run
+  // interpreted, so the copy runs the same)
   reg.register('COMPILE', (args, switches, ctx) => {
     if (args.length < 2) throw new Error('COMPILE requires macro, newname');
     const src = String(args[0]);
@@ -112,11 +112,10 @@ export function registerSystemCommands(interp) {
     return 1;
   }, 2);
 
-  // WHATSIS name — the kind of value name holds, as RT/1's numbers for them:
-  // 2 nothing, 4 a whole number, 6 a number with a fraction, 8 a string or
-  // macro, 16 an array. WHATSIS.A array — the kind its elements hold, which
-  // here is always 6: LICHEN's arrays hold any number. The name is not
-  // abbreviated, and is not read, so a macro is not run
+  // WHATSIS name — numeric type code for name: 2 undefined, 4 integer,
+  // 6 decimal number, 8 string or macro, 16 array. WHATSIS.A array — element
+  // type (always 6, since arrays hold general numbers). The name is not
+  // abbreviated and is not evaluated, so a macro is not run
   reg.register('WHATSIS', (nodes, switches, ctx) => {
     if (switches.includes('A')) {
       ctx.arrayNamed(nodes[0] ?? { type: 'Number' }, 'WHATSIS.A');
@@ -131,8 +130,7 @@ export function registerSystemCommands(interp) {
     return Number.isInteger(v) ? 4 : 6;
   }, 3, ['A']);
 
-  // BEEP — a short tone, where the page can make sound (RT/1 sent the
-  // terminal a BEL)
+  // BEEP — a short tone, if the page can make sound
   reg.register('BEEP', (args, switches, ctx) => {
     ctx.terminal.beep();
     return 1;
@@ -173,7 +171,7 @@ export function registerSystemCommands(interp) {
 
   // ASCII n — the one-character string with code n, as CHR (several codes
   // give several characters). ASCII.N s — the code of s's first character, as
-  // ASC. ASCII.P n... — print the characters (RT/1 sent them to the printer)
+  // ASC. ASCII.P n... — print the characters to the terminal
   reg.register('ASCII', (args, switches, ctx) => {
     if (switches.includes('N')) {
       const s = String(args[0] ?? '');
@@ -189,7 +187,7 @@ export function registerSystemCommands(interp) {
 
   // SUBSTR s, beg, end — characters beg to end of s, counting from 0, both
   // included. end past the string stops at its end, and beg after end gives
-  // an empty string (RT/1's CM2.C)
+  // an empty string
   reg.register('SUBSTR', (args, switches, ctx) => {
     const s = String(args[0] ?? '');
     const beg = Math.max(0, Math.floor(args[1] || 0));
@@ -198,7 +196,7 @@ export function registerSystemCommands(interp) {
   }, 4);
 
   // MATCH(big, sub) — where sub first starts in big, counting from 0, or -1
-  // when it isn't there. Capitals and small letters differ (RT/1 glossary)
+  // when it isn't there. Capitals and small letters differ
   reg.register('MATCH', (args) => {
     return asText(args[0]).indexOf(asText(args[1]));
   }, 3);

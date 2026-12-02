@@ -1,6 +1,6 @@
 // builtins/math.js — SIN, COS, TAN, LOG, LN, SQRT, ABS, INT, POWER, the
 // arcs, ARRDIM, etc. Math functions in GRASS work in degrees by default
-// ($RD=0); RT/1's worked in radians only
+// ($RD=0), or radians when $RD=1
 
 export function registerMathCommands(interp) {
   const reg = interp.commands;
@@ -37,7 +37,7 @@ export function registerMathCommands(interp) {
   }, 2);
 
   // ARCSIN(v), ARCCOS(v) — the angle whose sine or cosine is v, which must
-  // be from -1 to 1 (RT/1's CM2.C). ARCTAN is ATAN
+  // be from -1 to 1. ARCTAN is ATAN
   reg.register('ARCSIN', (args, switches, ctx) => {
     const v = args[0] || 0;
     if (Math.abs(v) > 1) throw new Error('ARCSIN of a number past -1 to 1');
@@ -57,15 +57,14 @@ export function registerMathCommands(interp) {
     return fromRad(ctx, Math.atan2(args[0] || 0, args[1] || 0));
   }, 3);
 
-  // LOG(value) — natural logarithm. RT/1's LOG was base 10; the UV-1
-  // lessons don't say which Zgrass had, so it stays as it was
+  // LOG(value) — natural logarithm
   reg.register('LOG', (args, switches, ctx) => {
     const v = args[0] || 0;
     if (v <= 0) throw new Error('LOG of non-positive number');
     return Math.log(v);
   }, 2);
 
-  // LN(value) — natural logarithm, as RT/1 had it
+  // LN(value) — natural logarithm
   reg.register('LN', (args, switches, ctx) => {
     const v = args[0] || 0;
     if (v <= 0) throw new Error('LN of non-positive number');
@@ -116,16 +115,15 @@ export function registerMathCommands(interp) {
     return Math.exp(args[0] || 0);
   }, 2);
 
-  // POW(base, exponent), and POWER as RT/1 spelled it. RT/1's POWER refused
-  // a negative exponent; here both take one, as POW always has
+  // POW(base, exponent) and POWER(base, exponent) — base raised to exponent
   const pow = (args) => Math.pow(args[0] || 0, args[1] || 0);
   reg.register('POW', pow, 2);
   reg.register('POWER', pow, 4);
 
   // ARRDIM(array, n) — the size of the array's dimension n, counting from 0;
-  // 0 for a dimension it hasn't (RT/1's CM2.C). ARRAY FOO,200,10 gives
-  // ARRDIM(FOO,0) 200, ARRDIM(FOO,1) 10 and ARRDIM(FOO,2) 0. Its arguments
-  // come as AST nodes, so the array is named, not read
+  // 0 for a dimension it hasn't. ARRAY FOO,200,10 gives ARRDIM(FOO,0) 200,
+  // ARRDIM(FOO,1) 10 and ARRDIM(FOO,2) 0. Its arguments come as AST nodes,
+  // so the array is named, not read
   reg.register('ARRDIM', (nodes, switches, ctx) => {
     if (nodes.length < 2) throw new Error('ARRDIM requires array, dimension');
     const { arr } = ctx.arrayNamed(nodes[0], 'ARRDIM');

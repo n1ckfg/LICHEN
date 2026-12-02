@@ -5,8 +5,8 @@
 // Commands typed at the prompt and commands read from a script go into one
 // queue and run in order at the start of each frame. A command that starts a
 // middleground macro (a line that is just a macro's name) holds the queue
-// until the macro ends, as the UV-1 held the attention mark, so a script that
-// runs a macro carries on only after it.
+// until the macro ends, holding the prompt so a script that runs a macro
+// carries on only after it.
 
 import { Framebuffer } from './framebuffer.js';
 import { Palette } from './palette.js';

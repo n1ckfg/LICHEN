@@ -1,10 +1,9 @@
 // numfmt.js — numbers as text.
 //
 // formatNumber() is how a number reads on the terminal: PRINT, PROMPT, STR,
-// and joining a number to a string with & or +. RT/1 kept numbers as 32-bit
-// floats and wrote them with gcvt(value, 6, buf), dropping a trailing '.'
-// (OPER.C, NDIGIT in DEF.H), so 100/3 prints 33.3333, not
-// 33.333333333333336. Whole numbers print whole.
+// and joining a number to a string with & or +. Numbers display with up to
+// 6 significant digits, so 100/3 prints 33.3333, not 33.333333333333336.
+// Whole numbers print whole.
 //
 // plainNumber() is how Save writes a number: every digit, so a saved
 // workspace loads back identical, and never in exponent form, which the
@@ -12,8 +11,8 @@
 
 const DIGITS = 6;
 
-// A number as PRINT shows it: 6 significant digits, as gcvt's %g gives them,
-// in exponent form below 1e-4 or from 1e6 up
+// A number as PRINT shows it: up to 6 significant digits, in exponent form
+// below 1e-4 or from 1e6 up
 export function formatNumber(v) {
   if (typeof v !== 'number') return String(v);
   if (!Number.isFinite(v)) return String(v);

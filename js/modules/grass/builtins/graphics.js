@@ -1,28 +1,26 @@
 // builtins/graphics.js — BOX, LINE, POINT, CIRCLE, CLEAR, SNAP, DISPLAY,
-// FILL, CENTER, RT/1's shapes ELLIPSE, RBOX and POLYGON, and its drawing
-// modifiers MIRROR, MULTI, KALIEDOSCOPE, SPHERE, CORNER, PATTERN and KILL
-// (see modifiers.js)
+// FILL, CENTER, ELLIPSE, RBOX, POLYGON, and drawing modifiers MIRROR, MULTI,
+// KALEIDOSCOPE, SPHERE, CORNER, PATTERN and KILL (see modifiers.js)
 
 import { mirror, multi, kaleidoscope, sphere, corner, pattern } from '../modifiers.js';
 
 export function registerGraphicsCommands(interp) {
   const reg = interp.commands;
 
-  // A switch's letters, as RT/1 read them: MIRROR.XY is X and Y, as is
-  // MIRROR.X.Y
+  // A switch's letters: MIRROR.XY is X and Y, as is MIRROR.X.Y
   const has = (switches, letter) => switches.some(s => s.includes(letter));
   // A centre argument in GRASS coordinates, as a buffer pixel. Left out, it is
   // the CENTER
   const bx = (ctx, v) => ctx.fb.toBufferX(Math.floor(v ?? 0));
   const by = (ctx, v) => ctx.fb.toBufferY(Math.floor(v ?? 0));
   // An angle in radians, given in degrees, or in radians with $RD=1, as SIN
-  // takes it. RT/1's angles were always radians
+  // takes it
   const radians = (ctx, a) => (ctx.env.get('$RD') ? a : a * Math.PI / 180);
   // GRASS points [[x, y], ...] about (cx, cy), turned counterclockwise by
-  // `angle` radians, as buffer pixels. trunc: RT/1's POLYGON cut the
-  // fractions off after turning. Else they are rounded, a half toward the
-  // screen's top left as BOX places an even size (rounding off sin and cos's
-  // last digits first, so a quarter turn's half stays a half)
+  // `angle` radians, as buffer pixels. trunc: truncate fractional pixels
+  // after turning (used by POLYGON). Else they are rounded, a half toward
+  // the screen's top left as BOX places an even size (rounding off sin and
+  // cos's last digits first, so a quarter turn's half stays a half)
   const placed = (ctx, cx, cy, pts, angle, trunc = false) => {
     const c = Math.cos(angle);
     const s = Math.sin(angle);
@@ -36,8 +34,8 @@ export function registerGraphicsCommands(interp) {
     });
   };
 
-  // CLEAR — clear TV screen; CLEAR.CRT clears terminal. CLEAR n clears the
-  // screen to color n, 0 to 3, as RT/1's did
+  // CLEAR — clear the screen; CLEAR.CRT clears the terminal. CLEAR n clears
+  // the screen to color n (0 to 3)
   reg.register('CLEAR', (args, switches, ctx) => {
     if (switches.includes('CRT')) {
       ctx.terminal.clear();
@@ -59,7 +57,7 @@ export function registerGraphicsCommands(interp) {
   }, 1);
 
   // LINE x, y, colormode [, thickness] — draw from current position to x,y.
-  // A thickness over 1 draws a fat line, as RT/1's LINE did
+  // A thickness over 1 draws a wide line with a round brush
   reg.register('LINE', (args, switches, ctx) => {
     const x = Math.floor(args[0] || 0);
     const y = Math.floor(args[1] || 0);
@@ -85,7 +83,6 @@ export function registerGraphicsCommands(interp) {
   }, 3); // POI, so that P is PRINT
 
   // CIRCLE xcenter, ycenter, xradius, yradius, colormode. CIRCLE.F fills it
-  // (RT/1)
   reg.register('CIRCLE', (args, switches, ctx) => {
     const cx = Math.floor(args[0] ?? 0);
     const cy = Math.floor(args[1] ?? 0);
@@ -97,9 +94,9 @@ export function registerGraphicsCommands(interp) {
   }, 2, ['F']);
 
   // ELLIPSE xcenter, ycenter, xradius, yradius, colormode, angle — CIRCLE's
-  // ellipse turned counterclockwise by angle (RT/1). .F fills it. Turned by
-  // a whole number of quarter turns, it is CIRCLE's to the pixel; turned
-  // otherwise, it is drawn as a many-sided polygon
+  // ellipse turned counterclockwise by angle. .F fills it. Turned by a whole
+  // number of quarter turns, it is CIRCLE's to the pixel; turned otherwise,
+  // it is drawn as a many-sided polygon
   reg.register('ELLIPSE', (args, switches, ctx) => {
     const cx = Math.floor(args[0] ?? 0);
     const cy = Math.floor(args[1] ?? 0);
@@ -126,9 +123,8 @@ export function registerGraphicsCommands(interp) {
   }, 2, ['F']);
 
   // RBOX xcenter, ycenter, xsize, ysize, angle, colormode [, width] — BOX's
-  // outline turned counterclockwise by angle (RT/1's MEYERS.C), width pixels
-  // wide. RBOX.F fills it, and at angle 0 is BOX. A size of 0 or less draws
-  // nothing and gives -1, as on RT/1
+  // outline turned counterclockwise by angle, width pixels wide. RBOX.F fills
+  // it, and at angle 0 is BOX. A size of 0 or less draws nothing and returns -1
   reg.register('RBOX', (args, switches, ctx) => {
     const xs = Math.floor(args[2] || 0);
     const ys = Math.floor(args[3] || 0);
@@ -148,9 +144,9 @@ export function registerGraphicsCommands(interp) {
   // POLYGON array, colormode, xcenter, ycenter [, xscale, yscale] [, angle] —
   // the points of an N by 2 array (x in (i,0), y in (i,1)) joined in order,
   // the last back to the first, about (xcenter, ycenter), scaled and then
-  // turned (RT/1's MEYERS.C). One extra argument is the angle, two the
-  // scales, three both. POLYGON.F fills it; RT/1's two scratch arrays before
-  // the array may be given, and are not needed
+  // turned. One extra argument is the angle, two the scales, three both.
+  // POLYGON.F fills it (two optional leading scratch-array names are accepted
+  // and ignored)
   reg.register('POLYGON', (nodes, switches, ctx) => {
     let a = nodes;
     const fill = has(switches, 'F');
@@ -246,10 +242,10 @@ export function registerGraphicsCommands(interp) {
     return 1;
   }, 2, ['X', 'Y', 'C', 'H']);
 
-  // KALIEDOSCOPE n [, xc, yc] — draw everything n times, turned in equal
-  // steps about (xc, yc). KALIEDOSCOPE.C start, n... draws only what is in
-  // the slice from angle start (degrees, or radians with $RD=1) and turns
-  // that. 1, or no n, stops it. RT/1 spelled it so; KALEIDOSCOPE works too
+  // KALEIDOSCOPE (alias KALIEDOSCOPE) n [, xc, yc] — draw everything n times,
+  // turned in equal steps about (xc, yc). KALEIDOSCOPE.C start, n... draws
+  // only what is in the slice from angle start (degrees, or radians with
+  // $RD=1) and turns that. 1, or no n, stops it
   const kal = (args, switches, ctx) => {
     const a = [...args];
     const clip = has(switches, 'C');
@@ -263,8 +259,8 @@ export function registerGraphicsCommands(interp) {
     }));
     return 1;
   };
-  reg.register('KALIEDOSCOPE', kal, 2, ['C']);
-  reg.register('KALEIDOSCOPE', kal, 5, ['C']);
+  reg.register('KALEIDOSCOPE', kal, 2, ['C']);
+  reg.register('KALIEDOSCOPE', kal, 5, ['C']);
 
   // SPHERE xc, yc, r — draw everything wrapped onto a sphere of radius r
   // about (xc, yc), so the whole screen fits in its disc. r 0 stops it
@@ -282,10 +278,10 @@ export function registerGraphicsCommands(interp) {
 
   // PATTERN array — draw everything in the colormodes of a 2D array, xsize by
   // ysize, repeated across the screen: element (i,j) is used i pixels right
-  // and j up from the pattern's origin, whatever colormode a command gives
-  // (RT/1's MODIFIER.C). The array is copied, so changing it later changes
-  // nothing until PATTERN is given it again. PATTERN on its own stops it.
-  // PATTERN.C x, y puts the origin at (x, y), which starts at (0, 0)
+  // and j up from the pattern's origin, whatever colormode a command gives.
+  // The array is copied, so changing it later changes nothing until PATTERN
+  // is given it again. PATTERN on its own stops it. PATTERN.C x, y puts the
+  // origin at (x, y), which starts at (0, 0)
   reg.register('PATTERN', (nodes, switches, ctx) => {
     const fb = ctx.fb;
     if (has(switches, 'C')) {
@@ -308,7 +304,7 @@ export function registerGraphicsCommands(interp) {
     return 1;
   }, 3, ['C']); // PAT
 
-  // KILL — stop every modifier: MIRROR, MULTI, KALIEDOSCOPE, SPHERE, CORNER,
+  // KILL — stop every modifier: MIRROR, MULTI, KALEIDOSCOPE, SPHERE, CORNER,
   // PATTERN. CENTER, and PATTERN.C's origin, stay where they are
   reg.register('KILL', (args, switches, ctx) => {
     ctx.fb.killModifiers();

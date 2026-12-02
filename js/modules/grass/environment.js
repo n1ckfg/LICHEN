@@ -57,16 +57,16 @@ export class Environment {
     this.devices.set('$SC', 0);
 
     // Timers: each counts down by 1 a frame (60 a second) to 0. $TK counts
-    // frames up from 0 (RT/1's TICKER.ASM)
+    // frames up from 0
     for (let i = 0; i <= 9; i++) {
       this.devices.set(`$Z${i}`, 0);
     }
     this.devices.set('$TK', 0);
 
-    // The last key typed, as its character code (RT/1); $K1 is the knob
+    // The last key typed, as its character code; $K1 is the knob
     this.devices.set('$CH', 0);
 
-    // 1: command names must be typed whole, no abbreviations (RT/1)
+    // 1: command names must be typed whole, no abbreviations
     this.devices.set('$AB', 0);
 
     // Radians/degrees mode (0=degrees, 1=radians)

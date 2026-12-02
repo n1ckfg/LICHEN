@@ -1,5 +1,5 @@
 // palette.js — 256-color master palette and 4 active color slots
-// The UV-1 used a 256-color palette with 4 active colors at any time (2bpp).
+// GRASS uses a 256-color palette with 4 active colors at any time (2bpp).
 // We initialize with a reasonable default palette and allow remapping.
 
 const WIDTH = 320;

@@ -149,7 +149,7 @@ export class REPL {
       this.cursorTimer = 0;
     }
 
-    // Prompt. While a macro runs there is no attention mark, as on the UV-1;
+    // Prompt. While a macro runs, the prompt is hidden;
     // what's typed then waits to run after it
     const prompt = this.inputCallback ? (this.inputPrompt || '? ') : (this.busy ? '' : '> ');
 

@@ -35,7 +35,7 @@ export class Interpreter {
     this.commands = new CommandRegistry();
     this.currentTask = null; // Set during scheduled execution
     this.blockDepth = 0;     // WHILE blocks being run (see evalWhile)
-    // $AB=1: command names must be typed whole (RT/1's abbreviation switch)
+    // $AB=1: command names must be typed whole (disables command abbreviations)
     this.commands.exactOnly = () => this.env.devices.get('$AB') === 1;
 
     // Register all builtin commands
@@ -169,7 +169,7 @@ export class Interpreter {
   }
 
   // The name an @ gives: the string its operand evaluates to, which must
-  // start with a letter or $ (RT/1's zzind)
+  // start with a letter, underscore, or $
   indirectName(node) {
     const name = String(this.eval(node.expr)).trim();
     if (!/^[A-Za-z_$]/.test(name)) throw new Error(`@ needs a name, not "${name}"`);
@@ -177,8 +177,7 @@ export class Interpreter {
   }
 
   // What an @ refers to, as a VarRef or ArrayRef node: @S with S="TOM" is
-  // TOM, and with S="A(1)" is A(1), as in the glossary's
-  // @(ANAME&"("&1&")")
+  // TOM, and with S="A(1)" is A(1), e.g. @(ANAME&"("&1&")")
   indirectTarget(node) {
     const name = this.indirectName(node);
     const parser = new Parser(tokenize(name));
@@ -282,8 +281,8 @@ export class Interpreter {
       return this.invokeMacro(full, node.indices, []);
     }
 
-    // Not an array, a function or a macro: RT/1 had no name to call, and
-    // reading it as 0 would hide a misspelling or a missing function
+    // Not an array, a function or a macro: reading it as 0 would hide a
+    // misspelling or a missing function
     throw new Error(`Unknown function or array: ${node.name}`);
   }
 
@@ -468,14 +467,12 @@ export class Interpreter {
     return ['Sequence', 'LabeledLine', 'IfStmt', 'WhileStmt'].includes(child.type) ? (e.resume ?? []) : [];
   }
 
-  // WHILE condition,{ lines }ENDWHILE. RT/1 ran WHILE as IF and ENDWHILE as
-  // SKIP 0 (CMDS.C, COMP.C), with the braces making their lines one line. So
-  // a WHILE that opens a macro's line does one turn of the loop and goes back
-  // to that line, which is one line run each time round: .B and .F macros
-  // carry on between turns and ESC stops it. A WHILE anywhere else (after a
-  // ; or IF, inside another WHILE's braces, typed at the prompt with no
-  // macro) runs its loop through here and now. GOTO or SKIP in the braces
-  // leaves the loop
+  // WHILE condition,{ lines }ENDWHILE. A WHILE that opens a macro's line
+  // does one turn of the loop and goes back to that line, which counts as
+  // one line per turn: .B and .F macros carry on between turns and Stop/ESC
+  // can interrupt it. A WHILE anywhere else (after a ; or IF, inside another
+  // WHILE's braces, or typed inline) runs its loop through here and now.
+  // GOTO or SKIP in the braces leaves the loop.
   // An INPUT in the braces that waits gives resume ['block', line, ...]:
   // run again, the turn carries on from that line of the braces, without
   // testing the condition first (see evalSequence)

@@ -177,7 +177,7 @@ export class Parser {
   parseIf() {
     this.advance(); // skip IF
 
-    // IF.N runs the rest of the line when the condition is false (RT/1)
+    // IF.N runs the rest of the line when the condition is false
     let negate = false;
     while (this.peek().type === TokenType.DOT) {
       this.advance();
@@ -209,7 +209,7 @@ export class Parser {
     return AST.IfStmt(condition, body, negate);
   }
 
-  // WHILE condition,{ lines }ENDWHILE (RT/1). The braces hold any number of
+  // WHILE condition,{ lines }ENDWHILE. The braces hold any number of
   // lines, and ENDWHILE follows the closing brace on the same line
   parseWhile() {
     this.advance(); // skip WHILE
@@ -446,7 +446,7 @@ export class Parser {
   }
 
   parseUnary() {
-    // ++NAME and --NAME (RT/1): the signs and the name written together
+    // ++NAME and --NAME: the signs and the name written together
     const inc = this.incDecAt(this.pos);
     if (inc) {
       this.pos += 3;
@@ -466,7 +466,7 @@ export class Parser {
       const operand = this.parseUnary();
       return AST.UnaryOp('NOT', operand);
     }
-    // !X is the absolute value of X (RT/1)
+    // !X is the absolute value of X
     if (this.peek().type === TokenType.BANG) {
       this.advance();
       return AST.UnaryOp('ABS', this.parseUnary());

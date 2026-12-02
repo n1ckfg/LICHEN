@@ -1,8 +1,7 @@
 // script.js — .grass script files: split a script into the commands it holds,
 // and write the workspace back out as one.
 //
-// A .grass file is what you would type at the attention mark, one command per
-// line. A string in [] or {} may run over several lines, as a macro does
+// A .grass file is what you would type at the prompt, one command per line. A string in [] or {} may run over several lines, as a macro does
 // (Q=[BOX 0,0,100,100,2<newline>BOX 50,50,100,100,3]), so its NEXTLINEs stay
 // inside the command. Quotes can't nest, and at the top level they end with the
 // line, so one stray quote can't swallow the rest of the file. A line whose
@@ -24,7 +23,7 @@ import { plainNumber } from './numfmt.js';
 
 // A macro's lines, as GOTO, SKIP and .B interleaving count them. A quoted
 // string may run over several lines inside a macro (CHOOSY's PRINT, lesson 7),
-// and then those lines are one. Blank lines still count, as in Zgrass
+// and then those lines are one. Blank lines still count
 export function splitMacroLines(body) {
   return splitScript(body, { quotesSpanLines: true, keepBlank: true }).map(c => c.text.trim());
 }

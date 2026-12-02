@@ -62,7 +62,7 @@ export function IfStmt(condition, body, negate = false) {
   return { type: 'IfStmt', condition, body, negate };
 }
 
-// @expr: the variable named by the string expr gives (RT/1's indirection)
+// @expr: the variable named by the string expr gives (indirection)
 export function Indirect(expr) {
   return { type: 'Indirect', expr };
 }
@@ -74,7 +74,6 @@ export function IndirectAssign(target, expr) {
 
 // WHILE condition,{block}ENDWHILE — block is the source between the braces.
 // first: the WHILE opens its line, so it can loop by going back to that line
-// (RT/1's ENDWHILE is SKIP 0)
 export function WhileStmt(condition, block) {
   return { type: 'WhileStmt', condition, block, first: false };
 }

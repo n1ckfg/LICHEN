@@ -11,7 +11,7 @@ export function registerIOCommands(interp) {
     if (args.length === 0) {
       if (!switches.some(s => s.includes('N'))) ctx.terminal.println('');
     } else {
-      // .S: no space between the things, .N: and no NEXTLINE either (RT/1)
+      // .S: no space between the things, .N: and no NEXTLINE either
       const output = args.map(formatValue).join(switches.length ? '' : ' ');
       if (switches.some(s => s.includes('N'))) ctx.terminal.print(output);
       else ctx.terminal.println(output);
@@ -42,9 +42,9 @@ export function registerIOCommands(interp) {
   // line whole as a string. All the variables are set at once, when there are
   // enough values, and then the rest of the line runs.
   // INPUT.N is INPUT.STR, except that an argument passed as a bare name
-  // (MAC FOO) gives the name FOO, not its value, so a macro can take names
-  // as RT/1's commands do. INPUT.F first throws away what was typed ahead:
-  // answers kept for a later INPUT, and the key in $CH (RT/1)
+  // (MAC FOO) gives the name FOO, not its value, so a macro can take names.
+  // INPUT.F first throws away what was typed ahead: answers kept for a later
+  // INPUT, and the key in $CH
   reg.register('INPUT', (astNodes, switches, ctx) => {
     const mib = ctx.env.currentMIB();
     const task = ctx.currentTask;

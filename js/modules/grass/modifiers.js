@@ -1,16 +1,15 @@
-// modifiers.js — RT/1's global drawing modifiers (RT1/BASELINE/MODIFIER.C,
-// Stephan Meyers): MIRROR, MULTI, KALIEDOSCOPE, SPHERE, CORNER and PATTERN.
+// modifiers.js — Global drawing modifiers: MIRROR, MULTI, KALEIDOSCOPE,
+// SPHERE, CORNER and PATTERN.
 //
 // Every pixel a drawing command writes goes through Framebuffer.plot(), and
-// from there through the modifiers set up, each of which passes it on zero or
-// more times, moved, to the one set up before it, and the last to screen
-// memory. A modifier keeps its place in the chain when it is set up again
-// with new values (RT/1's CONDINSTALL), and KILL takes them all off.
+// from there through the active modifiers, each of which passes it on zero or
+// more times, transformed, to the modifier set up before it, and the last to
+// screen memory. A modifier keeps its place in the chain when it is set up
+// again with new values, and KILL removes them all.
 //
-// RT/1 worked on dots and on horizontal runs; here everything is a dot, which
-// at 320x201 is fast enough. All coordinates are buffer pixels (x right, y
-// down). Overlapping copies are not merged: a mirrored pixel that lands on
-// itself is XORed twice and vanishes, as it did on RT/1.
+// All coordinates are buffer pixels (x right, y down). Overlapping copies are
+// not merged: a mirrored pixel that lands on itself is XORed twice and
+// vanishes.
 //
 // Each modifier is { kind, dot(fb, x, y, cm, next) }, and passes a dot on with
 // fb.plotAt(next, x, y, cm).
@@ -41,7 +40,7 @@ export function mirror(mx, my, cx, cy) {
 export function multi({ xsize, ysize, cx, cy, flipX, flipY, centerCm, half }) {
   const xs = Math.abs(Math.trunc(xsize));
   const ys = Math.abs(Math.trunc(ysize));
-  // RT/1's MUFX and MUFY: flip on odd tiles. C's / truncates, as trunc does
+  // Flip on odd tiles
   const fx = (px, cury, y) => flipX
     ? cx - (px - cx) * (((Math.trunc((cury - y) / ys) & 1) << 1) - 1) : px;
   const fy = (py, curx, x) => flipY
@@ -68,17 +67,17 @@ export function multi({ xsize, ysize, cx, cy, flipX, flipY, centerCm, half }) {
   };
 }
 
-// KALIEDOSCOPE n: the dot and n-1 copies turned about (cx, cy) in equal
-// steps, by the angle-addition formulas as RT/1 did. With clip (.C) only dots
-// in the slice from angle `start` (radians, counterclockwise from +x) to
-// start + 2pi/n are drawn, so the picture is that one slice turned
+// KALEIDOSCOPE n: the dot and n-1 copies turned about (cx, cy) in equal
+// steps, using incremental rotation. With clip (.C) only dots in the slice
+// from angle `start` (radians, counterclockwise from +x) to start + 2pi/n
+// are drawn, so the picture is that one slice turned
 export function kaleidoscope({ n, cx, cy, clip, start }) {
   const slices = Math.max(1, Math.trunc(n));
   const step = TWO_PI / slices;
   const ks = Math.sin(step);
   const kc = Math.cos(step);
   return {
-    kind: 'KALIEDOSCOPE',
+    kind: 'KALEIDOSCOPE',
     dot(fb, x, y, cm, next) {
       if (slices <= 1 || (x === cx && y === cy)) { fb.plotAt(next, x, y, cm); return; }
       // Angles as the screen shows them, y up
@@ -122,8 +121,8 @@ export function sphere(cx, cy, r) {
 }
 
 // CORNER xsize, ysize: nothing is drawn in the xsize by ysize rectangle at the
-// screen's lower right corner, which leaves an L-shaped window. RT/1 advised
-// setting it up first, so it is at the end of the chain
+// screen's lower right corner, which leaves an L-shaped window. Set it up
+// first so it runs at the end of the modifier chain
 export function corner(xsize, ysize) {
   const xs = Math.abs(Math.trunc(xsize));
   const ys = Math.abs(Math.trunc(ysize));
@@ -138,9 +137,9 @@ export function corner(xsize, ysize) {
 // PATTERN: every dot drawn in the colormode a 2D array gives for its place,
 // whatever colormode it was drawn in. The array is xs by ys, element (i, j)
 // is used at i pixels right and j up from (ox, oy), and it repeats from
-// there across the screen. cells is a copy, taken when PATTERN was set up,
-// as RT/1 took one; null passes dots on as they are. A snap DISPLAY draws is
-// left alone, as RT/1 left it
+// there across the screen. cells is a copy taken when PATTERN was set up;
+// null passes dots on as they are. Sprites drawn by DISPLAY keep their own
+// colors
 export function pattern(cells, xs, ys, ox, oy) {
   const mod = (a, n) => ((a % n) + n) % n;
   return {

@@ -10,9 +10,9 @@
 //     numbers, the clock and the frame's time budget are made deterministic,
 //     so the same code always draws the same picture). --update rewrites it
 //   - Save then Load gives back the same workspace
-// Then it checks the drawing primitives and modifiers directly: XOR drawing
-// twice leaves nothing behind, one XOR draw of a shape touches as many pixels
-// as PLOP does, and the commands added from RT/1 behave as RT/1's did.
+// Then it checks the drawing primitives, modifiers, operators, and commands:
+// XOR drawing twice leaves nothing behind, and one XOR draw of a shape
+// touches as many pixels as PLOP does.
 //
 // Exits non-zero if any check fails.
 
@@ -174,8 +174,8 @@ const MODS = {
   'MIRROR.XY 10,-5': ['MIRROR.XY 10,-5'],
   'MULTI 40,30': ['MULTI 40,30'],
   'MULTI.XYH 40,30': ['MULTI.XYH 40,30'],
-  'KALIEDOSCOPE 6': ['KALIEDOSCOPE 6'],
-  'KALIEDOSCOPE.C 0,5': ['KALIEDOSCOPE.C 0,5'],
+  'KALEIDOSCOPE 6': ['KALEIDOSCOPE 6'],
+  'KALEIDOSCOPE.C 0,5': ['KALEIDOSCOPE.C 0,5'],
   'SPHERE 0,0,60': ['SPHERE 0,0,60'],
   'CORNER 100,50': ['CORNER 100,50'],
   'MIRROR.X + MULTI 80,0': ['MIRROR.X', 'MULTI 80,0'],
@@ -194,7 +194,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   check([[10, 5], [-10, 5], [10, -5], [-10, -5]].every(([x, y]) => px(t, x, y) === 3) && lit(t.framebuffer) === 4,
     'MIRROR.XY draws four copies');
   const u = fresh('MIRROR.X', 'POINT 0,5,7');
-  check(px(u, 0, 5) === 0, 'MIRROR.X: an XOR dot on the axis cancels itself, as on RT/1');
+  check(px(u, 0, 5) === 0, 'MIRROR.X: an XOR dot on the axis cancels itself');
   const v = fresh('CENTER 20,0', 'MIRROR.X', 'POINT 10,0,3');
   check(px(v, 10, 0) === 3 && px(v, -10, 0) === 3, 'MIRROR centres on the CENTER');
   const w = fresh('MIRROR.X', 'MIRROR.Y', 'POINT 10,5,3');
@@ -212,12 +212,12 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(lit(v.framebuffer) === 1, 'MULTI on its own stops repeating');
 }
 {
-  const s = fresh('KALIEDOSCOPE 4', 'POINT 50,0,3');
-  check(lit(s.framebuffer) === 4, `KALIEDOSCOPE 4 draws four copies (${lit(s.framebuffer)})`);
-  const t = fresh('KALEIDOSCOPE 4', 'POINT 50,0,3');
-  check(lit(t.framebuffer) === 4, 'KALEIDOSCOPE spelled the usual way works too');
+  const s = fresh('KALEIDOSCOPE 4', 'POINT 50,0,3');
+  check(lit(s.framebuffer) === 4, `KALEIDOSCOPE 4 draws four copies (${lit(s.framebuffer)})`);
+  const t = fresh('KALIEDOSCOPE 4', 'POINT 50,0,3');
+  check(lit(t.framebuffer) === 4, 'KALIEDOSCOPE alias works too');
   const u = fresh('KAL.C 0,4', 'POINT 30,30,3', 'POINT -30,30,3');
-  check(lit(u.framebuffer) === 4, `KALIEDOSCOPE.C keeps only the first slice (${lit(u.framebuffer)}/4)`);
+  check(lit(u.framebuffer) === 4, `KALEIDOSCOPE.C keeps only the first slice (${lit(u.framebuffer)}/4)`);
   const v = fresh('KAL 4', 'KILL', 'POINT 50,0,3');
   check(lit(v.framebuffer) === 1 && v.framebuffer.modifiers.length === 0, 'KILL stops every modifier');
 }
@@ -238,7 +238,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(s.framebuffer.pixels[(100 - 20) * 320 + 160 + 50] === 3 && px(s, 0, 0) === 3,
     'CENTER moves the origin for drawing and reading');
   const d = fresh('BOX 50,0,10,10,3', 'SNAP S,50,0,10,10', 'CLEAR', 'MIRROR.X', 'DISPLAY S,50,0,0');
-  check(lit(d.framebuffer) === 200 && px(d, -50, 0) === 3, 'DISPLAY goes through the modifiers, as on RT/1');
+  check(lit(d.framebuffer) === 200 && px(d, -50, 0) === 3, 'DISPLAY goes through the modifiers');
 }
 
 // FILL
@@ -300,12 +300,12 @@ for (const [name, mods] of Object.entries(MODS)) {
   s.keyTyped(65);
   check(s.env.get('$CH') === 65, '$CH holds the last key typed');
 }
-// MATCH, REPLACE, LPAD: the RT/1 glossary's own examples (RT1/BASELINE/READ.ME)
+// MATCH, REPLACE, LPAD
 {
   const s = fresh('ALPHA=[ABCDEFGHIJK\nLMNOPQRSTUVWXYZ]', 'PRINT MATCH(ALPHA,"A")', 'PRINT MATCH(ALPHA,"DEF")',
     'PRINT MATCH(ALPHA,"AZ")', 'PRINT MATCH(ALPHA,ASCII(10))', 'PRINT MATCH(ALPHA,"a")',
     'PRINT MATCH("*ABC*DEF*GHI*","*")');
-  check(s.log.slice(-6).join(' ') === '0 3 -1 11 -1 0', `MATCH gives the glossary's answers (${s.log.slice(-6).join(' ')})`);
+  check(s.log.slice(-6).join(' ') === '0 3 -1 11 -1 0', `MATCH returns 0-based indices (${s.log.slice(-6).join(' ')})`);
   const t = fresh('THIS="ABCDEFG ABCDEFG"', 'PRINT REPLACE(THIS,"C","--")', 'PRINT REPLACE.O(THIS,"C","--")',
     'PRINT REPLACE(THIS,"Z","--")', 'PRINT REPLACE("A$B","$","$$")');
   for (const want of ['AB--DEFG AB--DEFG', 'AB--DEFG ABCDEFG', 'ABCDEFG ABCDEFG', 'A$$B']) {
@@ -315,7 +315,7 @@ for (const [name, mods] of Object.entries(MODS)) {
     'PRINT LPAD("ABCDEF","*",3)');
   for (const want of ['<   42>', '<42***>', '<-42-->', 'ABCDEF']) check(u.log.includes(want), `LPAD prints ${want}`);
 }
-// ++ and --, as the glossary's OPERATOR entry writes them
+// ++ and --
 {
   const s = fresh('A=5', 'PRINT ++A+7', 'PRINT (++A)*2', 'PRINT --A', '++A', 'PRINT A', 'PRINT 9--A', 'PRINT 3-A');
   // 9--A is 9 minus -A: -- only counts down a name written right after it
@@ -324,15 +324,15 @@ for (const [name, mods] of Object.entries(MODS)) {
 }
 // WHILE condition,{ lines }ENDWHILE
 {
-  // The glossary's LPAD example: 30 numbers lined up on the right
+  // LPAD in a WHILE loop: 30 numbers lined up on the right
   const s = newSession();
   run(s, 'THIS=[B=0\nWHILE B<30,{\nA=INT(0%10000)\nPRINT LPAD(A," ",5)\n++B }ENDWHILE\nPRINT "DONE"]');
   s.queue.push({ text: 'THIS' });
   step(s, 30);
   const nums = s.log.filter(l => /^ *\d+$/.test(l));
   check(nums.length === 30 && nums.every(l => l.length === 5) && s.log.at(-1) === 'DONE' && s.env.get('B') === 30,
-    `WHILE runs the glossary's LPAD example (${nums.length} lines)`);
-  // Nested, with locals, as in the glossary's ANYPASS example
+    `WHILE runs LPAD loop (${nums.length} lines)`);
+  // Nested, with locals
   const t = newSession();
   run(t, 'N=[DN=0;b=0\nWHILE b<3,{ a=0\nWHILE a<3,{ DN=DN+a*b;++a }ENDWHILE\n++b }ENDWHILE\nPRINT DN]');
   t.queue.push({ text: 'N' });
@@ -375,8 +375,8 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(errorsIn(t.log).length === 0 && t.log.includes('5'), '$AB=0 turns them back on');
 }
 
-// RT/1's operators (GLOB.C op_tab): # and <> not equal, =< and =>, && and
-// ||, ! absolute value, ? value, @ indirection; and .5 with no leading 0
+// Operators: # and <> not equal, =< and =>, && and ||, ! absolute value,
+// ? value, @ indirection; and .5 with no leading 0
 {
   const s = fresh('PRINT !-5', 'PRINT 3#4', 'PRINT 3#3', 'PRINT 3=<4', 'PRINT 4=>5', 'PRINT 2&&3', 'PRINT 0||0',
     'PRINT 1&&0||1', 'PRINT 1+!-2*3', 'X=5;PRINT ?X', 'A=.5;PRINT A+.25', 'PRINT 2*.5', 'A=10;IF A#10,PRINT "NO"',
@@ -384,8 +384,8 @@ for (const [name, mods] of Object.entries(MODS)) {
   const want = ['5', '1', '0', '1', '0', '1', '0', '1', '7', '5', '0.75', '1', 'YES'];
   const got = s.log.filter(l => !l.startsWith('> '));
   check(got.join(' ') === want.join(' ') && errorsIn(s.log).length === 0,
-    `RT/1's operators give its answers (${got.join(' ')})`);
-  // The glossary's INDIRECTION entry, its SAME typo mended
+    `operators give expected answers (${got.join(' ')})`);
+  // @ indirection
   const t = fresh('TOM=12', 'SAM="TOM"', 'PRINT @SAM', '@SAM=7', 'PRINT TOM', 'N="Q"', 'ARRAY @N,3', 'Q(1)=4',
     'PRINT @(N&"("&1&")")', '@(N&"(2)")=9', 'PRINT Q(2)', 'PRINT @SAM+1');
   check(t.log.filter(l => !l.startsWith('> ')).join(' ') === '12 7 4 9 8' && errorsIn(t.log).length === 0,
@@ -408,8 +408,8 @@ for (const [name, mods] of Object.entries(MODS)) {
   const z = fresh('ARRAY PYR,4', 'PY(2)=7', 'ARRAY G,2,3', 'G(1,2)=9', 'PRINT PYR(2)+G(1,2)');
   check(z.log.includes('16') && errorsIn(z.log).length === 0, 'array elements are set, by an abbreviated name too');
 }
-// Switches: checked against what each command takes, words abbreviated as on
-// the UV-1 (CL.C), letters run together as on RT/1 (MIRROR.XY)
+// Switches: checked against what each command takes, words abbreviated
+// (CL.C), single-letter switches combined (MIRROR.XY)
 {
   const s = fresh('PRINT.S "A","B",1', 'PRINT.N "C",2', 'PRINT "D"', 'PRINT.SN "E"', 'PRINT.N', 'PRINT "F"');
   const lines = s.terminal.lines.filter(l => !l.startsWith('> '));
@@ -429,10 +429,10 @@ for (const [name, mods] of Object.entries(MODS)) {
   run(y, 'M=[INPUT.S Q;PRINT "<"&Q&">"]');
   y.queue.push({ text: 'M "A,B"' });
   step(y, 5);
-  check(y.log.includes('<A,B>'), 'INPUT.S is INPUT.STR, as RT/1 spelled it');
+  check(y.log.includes('<A,B>'), 'INPUT.S is an abbreviation for INPUT.STR');
 }
-// Comments after a command: ; then a period, to the end of the line (RT/1
-// glossary, COMMENT). A quote or bracket in one means nothing
+// Comments after a command: ; then a period, to the end of the line.
+// A quote or bracket in one means nothing
 {
   const s = fresh('LINE 6,-70,1;.THIS LINE HAS A COMMENT FOLLOWING A COMMAND', 'PRINT 5 ;   .GET THE STRING',
     'IF 1,PRINT 6;.IF IT\'S TRUE', 'PRINT "A;.B"', 'PRINT [C;.D]');
@@ -482,7 +482,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(out.includes('1') && t.env.get('N') === n, 'STOP takes an abbreviated name and returns how many it stopped');
 }
 
-// RT/1's maths functions: LN, the arcs, POWER and ARRDIM
+// Math functions: LN, the inverse trig functions, POWER and ARRDIM
 {
   const out = (s) => s.log.filter(l => !l.startsWith('> '));
   const s = fresh('PRINT LN(EXP(2))', 'PRINT ARCSIN(1)', 'PRINT ARCCOS(1)', 'PRINT ARCTAN(1)', 'PRINT POWER(5,3)',
@@ -490,7 +490,7 @@ for (const [name, mods] of Object.entries(MODS)) {
     '$RD=1', 'PRINT ARCSIN(1)');
   const want = ['2', '90', '0', '45', '125', '0.5', '200 10 0', '200', '1.5708'];
   check(out(s).join(' ') === want.join(' ') && errorsIn(s.log).length === 0,
-    `LN, ARCSIN, ARCCOS, ARCTAN, POWER and ARRDIM give RT/1's answers, the arcs in degrees ($RD=1 radians) (${out(s).join(' ')})`);
+    `LN, ARCSIN, ARCCOS, ARCTAN, POWER and ARRDIM return expected values (${out(s).join(' ')})`);
   for (const line of ['PRINT ARCSIN(2)', 'PRINT ARCCOS(-1.5)', 'PRINT LN(0)', 'X=5;PRINT ARRDIM(X,0)', 'PRINT ARRDIM(NOSUCH,0)']) {
     const t = fresh(line);
     check(errorsIn(t.log).length === 1, `${line} is an error`);
@@ -503,7 +503,7 @@ for (const [name, mods] of Object.entries(MODS)) {
     'PRINT WHATSIS(A),WHATSIS(B),WHATSIS(S),WHATSIS(M),WHATSIS(Q),WHATSIS(NOPE)', 'PRINT WHATSIS.A(Q)', 'WHATSIS M');
   const got = s.log.filter(l => !l.startsWith('> '));
   check(got.join(' ') === '4 6 8 8 16 2 6' && errorsIn(s.log).length === 0,
-    `WHATSIS gives RT/1's type numbers, without running a macro (${got.join(' ')})`);
+    `WHATSIS returns type codes without running a macro (${got.join(' ')})`);
   check(errorsIn(fresh('A=5', 'PRINT WHATSIS.A(A)').log).length === 1 && errorsIn(fresh('PRINT WHATSIS(5)').log).length === 1,
     'WHATSIS.A of no array, and WHATSIS of no name, are errors');
   const t = fresh('BEEP', 'BEE;PRINT 1');
@@ -624,7 +624,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   const pr = fresh(sqLine(), 'POLYGON.F SQ,3,0,0,4,.3,45');
   check(px(pr, 20, 20) === 3 && px(pr, -20, 20) === 0, 'POLYGON turns counterclockwise, in degrees');
   const r0 = fresh('PRINT RBOX(0,0,0,10,0,3)');
-  check(r0.log.includes('-1') && lit(r0.framebuffer) === 0, 'RBOX of size 0 draws nothing and gives -1, as on RT/1');
+  check(r0.log.includes('-1') && lit(r0.framebuffer) === 0, 'RBOX of size 0 draws nothing and returns -1');
   // POLYGON
   const sq = sqLine();
   const poly = (line) => { const p = fresh(sq, line); return { n: lit(p.framebuffer), p, errs: errorsIn(p.log).length }; };
@@ -635,7 +635,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(px(moved.p, 50, 20) === 3 && px(moved.p, 0, 0) === 0, 'POLYGON is drawn about its centre');
   check(poly('POLYGON.F SQ,3,0,0,2,2').n === 41 * 41, 'POLYGON takes two scales');
   check(poly('POLYGON.F SQ,3,0,0,90').n === 441 && poly('POLYGON.F SQ,3,0,0,1,1,90').n === 441, 'POLYGON takes an angle, after or without the scales');
-  check(poly('POLYGON.F S1,S2,SQ,3,0,0').n === 441, 'POLYGON.F takes RT/1\'s scratch arrays and needs them not');
+  check(poly('POLYGON.F S1,S2,SQ,3,0,0').n === 441, 'POLYGON.F accepts optional leading scratch arrays');
   xorCheck('POLYGON turned', `${sq};POLYGON SQ,{cm},0,0,3,2,30`);
   xorCheck('POLYGON.F turned', `${sq};POLYGON.F SQ,{cm},0,0,3,2,30`);
   // A bow tie crosses itself: filled, its two halves meet only at the crossing
@@ -663,7 +663,7 @@ for (const [name, mods] of Object.entries(MODS)) {
   check(px(off, 0, 0) === 3 && px(off, 1, 0) === 3 && px(killed, 1, 0) === 3 && killed.framebuffer.modifiers.length === 0,
     'PATTERN on its own, or KILL, stops it');
   const d = fresh('BOX 0,0,4,4,3', 'SNAP SN,0,0,4,4', 'CLEAR', pt, 'PATTERN PT', 'DISPLAY SN,40,0');
-  check(px(d, 40, 0) === 3 && px(d, 41, 0) === 3, 'a snap DISPLAYed under PATTERN keeps its colors, as on RT/1');
+  check(px(d, 40, 0) === 3 && px(d, 41, 0) === 3, 'a sprite DISPLAYed under PATTERN keeps its colors');
   check(errorsIn(fresh('ARRAY V,8', 'PATTERN V').log).length === 1 && errorsIn(fresh('X=1', 'PATTERN X').log).length === 1,
     'PATTERN needs a 2D array');
 }

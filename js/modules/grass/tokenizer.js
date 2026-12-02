@@ -39,7 +39,7 @@ export function tokenize(source) {
   const tokens = [];
   let i = 0;
   const len = source.length;
-  // Each token records whether whitespace came before it: Zgrass reads
+  // Each token records whether whitespace came before it: GRASS reads
   // "SKIP -4" as a command with an argument and "SKIP-4" as a subtraction
   let spaced = false;
   const push = tokens.push.bind(tokens);
@@ -67,8 +67,8 @@ export function tokenize(source) {
     // Actually in GRASS, . at start of a line is a comment but .B/.F are switches.
     // We'll handle . as DOT token and let the parser figure it out.
 
-    // Numbers (including decimals, and .5 with no 0 before the point, as in
-    // RT/1's glossary: B=B+.02). A . before a letter is a switch or a comment
+    // Numbers (including decimals, and .5 with no 0 before the point, e.g.
+    // B=B+.02). A . before a letter is a switch or a comment
     if ((ch >= '0' && ch <= '9') || (ch === '.' && isDigit(source[i + 1]))) {
       let num = '';
       while (i < len && ((source[i] >= '0' && source[i] <= '9') || source[i] === '.')) {
@@ -178,9 +178,8 @@ export function tokenize(source) {
     }
 
     // ; then . starts a comment that runs to the end of the line, blanks
-    // allowed between: LINE 6,-70,1;.THIS LINE HAS A COMMENT (RT/1 glossary,
-    // COMMENT; BASIC Zgrass 1978's ;.get name). The ; still ends the
-    // statement, and the newline is kept
+    // allowed between: LINE 6,-70,1;.THIS LINE HAS A COMMENT. The ; still
+    // ends the statement, and the newline is kept
     if (ch === ';') {
       let j = i + 1;
       while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
@@ -192,8 +191,8 @@ export function tokenize(source) {
       }
     }
 
-    // Two-character operators. RT/1's table (GLOB.C op_tab) also has =< and
-    // => for <= and >=, && and || for AND and OR
+    // Two-character operators, including =< and => for <= and >=,
+    // and && and || for AND and OR
     const two = source.slice(i, i + 2);
     const pair = {
       '==': [TokenType.EQ, '=='], '=<': [TokenType.LE, '<='], '=>': [TokenType.GE, '>='],
@@ -204,9 +203,8 @@ export function tokenize(source) {
       i += 2;
       continue;
     }
-    // Single = is assignment, as in Zgrass, and == is equality. The parser
-    // reads = as equality only where its left side can't be assigned to.
-    // : also assigns
+    // Single = is assignment and == is equality. The parser reads = as
+    // equality only where its left side can't be assigned to. : also assigns
     if (ch === '=') {
       tokens.push({ type: TokenType.EQ, value: '=' });
       i++;
@@ -255,8 +253,7 @@ export function tokenize(source) {
       case '@': tokens.push({ type: TokenType.AT, value: '@' }); break;
       case '?': tokens.push({ type: TokenType.QUESTION, value: '?' }); break;
       default:
-        // RT/1's "unknown character in expression" (ER_DKCH), rather than
-        // reading the line as if the character weren't there
+        // Report unknown characters as errors rather than silently skipping them
         throw new Error(`Unknown character in expression: ${ch}`);
     }
     i++;

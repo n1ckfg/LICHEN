@@ -90,7 +90,7 @@ export class GRASSModule extends Module {
     this.scheduler = this.session.scheduler;
     this.interpreter = this.session.interpreter;
 
-    this.terminal.println('GRASS — UV-1 Emulator');
+    this.terminal.println('GRASS Interpreter');
     this.terminal.println('Double-click to enter. ESC to exit.');
     this.terminal.println('');
   }
@@ -184,7 +184,7 @@ export class GRASSModule extends Module {
     this.outputFBO.end();
   }
 
-  // Transfer what the TV shows this frame (framebuffer.shown) into a p5.Image
+  // Transfer the frame's display buffer (framebuffer.shown) into a p5.Image
   // via palette lookup
   _updateFBImage() {
     const img = this.fbImage;
