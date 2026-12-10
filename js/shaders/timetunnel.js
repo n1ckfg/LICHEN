@@ -1,32 +1,44 @@
-// Time Tunnel — a liquid feedback tunnel lighting the input as its walls.
+// Time Tunnel — a violet feedback tunnel lighting the input as its walls.
 //
-// The tunnel is ported from the WebGL sketch `shiny.html`: two feedback
-// "worlds" (see TimeTunnelModule) each run `timetunnelFeedbackFrag`, and
-// `timetunnelBlendFrag` cross-dissolves them and draws the warp-in zoom, the
-// speed beams and streaks, and the black pit fringed with lightning.
+// The tunnel is ported from the WebGL sketch `time-tunnel/index.html`: two
+// feedback "worlds" (see TimeTunnelModule) each run `timetunnelFeedbackFrag`,
+// and `timetunnelBlendFrag` cross-dissolves them and draws the warp-in zoom,
+// the speed beams and streaks, and the vortex gusts. The sketch's lightning,
+// drawn on a 2D canvas over the tunnel, is `timetunnelBoltFrag`, drawn by the
+// module into a buffer of its own that the blend lays over the tunnel.
 //
 // The sketch drove its feedback pass from a Game of Life grid, but the grid
 // never reached the shader, as in SpiralGalaxy's sketch: it was uploaded as raw
 // 0/1 bytes in a gl.ALPHA texture, so a live cell read as 1/255. Every term it
-// fed sat on its golVal = 0 value: swirl 0.3, density 0.4, speed 0.5, feedback
-// delay 0.010, and a dye of smoothstep(0.6, 1.0, 1/255) = 0, which zeroed the
-// dye injection, the swirl eddies and the core's extra amber. Those terms are
-// gone, and the 0.5 speed is the Spin knob.
+// fed sat on its golVal = 0 value: density 0.4, speed 0.5, feedback delay
+// 0.010, and a dye of smoothstep(0.6, 1.0, 1/255) = 0, which zeroed the dye
+// injection, the swirl eddies and the core's extra glow. Those terms are gone,
+// and the 0.5 speed is the Spin knob.
 //
 // On top of it is the original TimeTunnel's mapping of the input: the inverse
 // radius tunnel, mirrored top to bottom and max-combined. That is the material.
-// The tunnel's light (everything the sketch draws) shines on it from the pit:
-// a bump normal from the material's luminance gives it a diffuse and specular
-// response, and the same normal refracts the light field and bends the rays.
+// The tunnel's light (everything the sketch draws) shines on it from the
+// centre: a bump normal from the material's luminance gives it a diffuse and
+// specular response, and the same normal refracts the light field and bends
+// the rays.
 
 // The noise lattice, filled once by timetunnelLatticeFrag: texel (i, j) holds
 // the hashes of lattice cell (i, j)'s four corners, wrapping at NOISE_SIZE. A
 // value noise then reads all four corners in one texture read, where hashing
-// them costs four sin() calls. That took the two feedback passes from 1.0 to
-// 0.4 ms at 1280x960 (see TimeTunnel Module in ARCHITECTURE.md). The field
-// differs from the sketch's, which hashed every lattice point, but its
+// them costs four sin() calls (see TimeTunnel Module in ARCHITECTURE.md). The
+// field differs from the sketch's, which hashed every lattice point, but its
 // statistics don't.
 export const NOISE_SIZE = 256;
+
+// The walls' share of the light. This tunnel is brighter than shiny.html's,
+// whose lighting the walls keep, so at full share they washed out. At 0.55
+// they add as much brightness as they did on that tunnel (see TimeTunnel
+// Module in ARCHITECTURE.md).
+const WALL_GAIN = '0.55';
+
+// The tendrils of energy round the centre. Their phases, and everything else
+// about them that depends only on the clock, are worked out by the module.
+export const TENDRILS = 7;
 
 const HASH = `
 float hash(vec2 p) {
@@ -72,6 +84,14 @@ uniform float u_spinT;       // world-local spin clock (age x Spin)
 uniform float u_trail;       // retention of the main feedback tap
 uniform float u_period;      // seconds between shockwaves
 uniform float u_shock;       // shockwave and shard strength
+uniform float u_tendrils;    // the tendrils' strength
+uniform float u_chunks;      // the black chunks' opacity
+uniform float u_rings;       // the energy rings' strength
+// Each tendril's clock terms: its two sway phases, its pulse phase, its width
+uniform vec4 u_tend[${TENDRILS}];
+
+#define PI 3.14159265359
+#define TAU 6.28318530718
 
 ${NOISE}
 float fbm(vec2 p) {
@@ -136,12 +156,12 @@ void main() {
   float n2 = fbm(ring(twist, 1.5) + vec2(5.0, r * 2.5 + u_spinT * 0.42));
 
   // Cloud contours: the field is cut into bands, each interior darkens toward
-  // ink and each band edge glows as a thin amber line.
+  // ink and each band edge glows as a thin violet line.
   float cloudField = clamp((n1 * 0.6 + n2 * 0.4) - r * 0.20 + 0.12, 0.0, 1.0);
   float cf = fract(cloudField * 9.0);
   float contour = 1.0 - smoothstep(0.02, 0.10, min(cf, 1.0 - cf));
   col.rgb *= mix(1.0, 0.5, smoothstep(0.0, 0.35, cloudField) * (1.0 - contour));
-  col.rgb += vec3(1.0, 0.62, 0.25) * contour * 0.05;
+  col.rgb += vec3(0.85, 0.50, 1.00) * contour * 0.05;
 
   // Radial fade (tunnel depth)
   float fade = smoothstep(0.0, 1.2, r);
@@ -152,18 +172,69 @@ void main() {
   float ripple2 = sin(r * 12.0 + a * 3.0 + u_spinT * 2.1);
   float ripple = (ripple1 * 0.6 + ripple2 * 0.4) * 0.5 + 0.5;
   ripple = pow(ripple, 4.0) * 0.1;
-  col.rgb += vec3(0.95, 0.55, 0.22) * ripple * 0.25 * smoothstep(0.8, 0.2, r);
+  col.rgb += vec3(0.80, 0.45, 1.00) * ripple * 0.25 * smoothstep(0.8, 0.2, r);
 
   // Bright core
-  col.rgb += vec3(1.0, 0.72, 0.40) * exp(-r * 3.0) * 0.125;
+  col.rgb += vec3(0.85, 0.55, 1.10) * exp(-r * 3.0) * 0.125;
 
-  // Expanding shockwave: a hot amber ring grows from the centre and fades
+  // Twisting tendrils of energy from the centre. They fade out by r = 1.15.
+  if (u_tendrils > 0.0 && r < 1.15) {
+    float tent = 0.0;
+    for (int i = 0; i < ${TENDRILS}; i++) {
+      vec4 t = u_tend[i];
+      float tt = float(i) * 0.8976 + 0.3 + sin(t.x + r * 5.0) * 0.55 + sin(t.y + r * 9.0) * 0.30;
+      float da = mod(a - tt + PI, TAU) - PI;
+      float dr = abs(da) * max(r, 0.03) / t.w;
+      float pulse = 0.5 + 0.5 * sin(t.z + r * 12.0);
+      tent += exp(-dr * dr) * (0.30 + 0.70 * pulse);
+    }
+    tent = clamp(tent * smoothstep(1.15, 0.18, r) * smoothstep(0.0, 0.07, r), 0.0, 1.5);
+    col.rgb += (vec3(0.45, 0.20, 1.00) * tent * 0.42 + vec3(0.70, 0.55, 1.00) * tent * tent * 0.35) * u_tendrils;
+  }
+
+  // Spinning black chunks from the vortex centre: polar Voronoi cells turning
+  // round it, each with a shard pattern and speckle. None reach past r = 0.55.
+  if (u_chunks > 0.0 && r < 0.55) {
+    float chunkAng = a - (u_age * 1.6 + u_spinT * 1.1) / (1.0 + r * 2.5);
+    float chunkR = r * 6.0 - u_age * 0.12;
+    vec2 cp = vec2(cos(chunkAng), sin(chunkAng)) * chunkR + vec2(r * 3.0);
+    vec2 cellId;
+    float d2;
+    float d1 = sqrt(voronoi(cp * 2.0, cellId, d2));
+    float edge = sqrt(d2) - d1;
+
+    float h1 = hash(cellId * 1.71);
+    float h2 = hash(cellId * 5.33 + 2.9);
+    float h3 = hash(cellId * 8.41 + 7.3);
+
+    // Chunks emerge near the centre and drift outward as they spin
+    float emerge = smoothstep(0.55, 0.10, r) * (0.35 + 0.65 * h1);
+    float inset = 0.08 + h2 * 0.12;
+    float chunk = smoothstep(inset, inset + 0.10, edge);
+
+    // Inside each chunk, smaller turning specks
+    vec2 speck = ring(chunkAng * 3.0 + h3 * 6.28, chunkR * 4.0 + h3 * 3.0);
+    float specks = smoothstep(0.45, 0.9, hash(floor(speck * 9.0 + cellId * 4.0)));
+
+    float alpha = emerge * chunk * (0.55 + 0.45 * specks) * smoothstep(0.02, 0.10, r) * u_chunks;
+    // A faint rim on their edges, so they read against the dark tunnel
+    vec3 blackMatter = vec3(0.30, 0.12, 0.45) * smoothstep(0.16, 0.02, edge) * 0.6;
+    col.rgb = mix(col.rgb, blackMatter, clamp(alpha, 0.0, 1.0));
+  }
+
+  // Expanding energy rings: a fast train of thin pulses, and a slower one
+  float erings = pow(0.5 + 0.5 * sin(r * 13.0 - u_age * 2.4), 4.0);
+  float erSlow = pow(0.5 + 0.5 * sin(r * 8.0 - u_age * 1.5), 6.0);
+  float erFade = smoothstep(1.25, 0.0, r) * 0.61;
+  col.rgb += vec3(0.55, 0.25, 1.00) * (erings * 0.34 + erSlow * 0.12) * erFade * u_rings;
+
+  // Expanding shockwave: a hot ring grows from the centre and fades
   float shockT = fract(u_age / u_period);
   float shockR = shockT * 1.5;
   float shockWidth = 0.04 + shockT * 0.15;
   float shock = exp(-pow((r - shockR) / shockWidth, 2.0));
   float shockFade = (1.0 - shockT) * (1.0 - shockT);
-  col.rgb += vec3(1.0, 0.30, 0.05) * shock * shockFade * 0.40 * u_shock;
+  col.rgb += vec3(0.75, 0.30, 1.00) * shock * shockFade * 0.40 * u_shock;
 
   // Black fragments shattering in the ring's wake. Voronoi chunks stay put
   // while the ring sweeps past; each cracks, twists, splits and crumbles.
@@ -215,8 +286,8 @@ void main() {
     float sheen = 0.5 + 0.5 * sin(a * 14.0 + h2 * 12.56);
 
     vec3 metal = vec3(0.015, 0.015, 0.02);
-    metal += vec3(0.78, 0.58, 0.38) * rim * (0.35 + heat * 0.9) * (0.6 + 0.4 * sheen);
-    metal += vec3(1.0, 0.35, 0.10) * rim * heat * 1.4;
+    metal += vec3(0.70, 0.45, 0.90) * rim * (0.35 + heat * 0.9) * (0.6 + 0.4 * sheen);
+    metal += vec3(0.90, 0.45, 1.05) * rim * heat * 1.4;
 
     float shardAlpha = clamp(wake * mask * 1.25 * (1.0 - subCrumble * 0.85), 0.0, 1.0);
     col.rgb = mix(col.rgb, metal, shardAlpha);
@@ -225,7 +296,7 @@ void main() {
     float dustAmt = wake * smoothstep(0.04, 0.30, crumble) * (1.0 - crumble);
     float dust = smoothstep(0.70, 0.95, hash(floor(tloc * 18.0 + cellId * 11.0))) * dustAmt;
     dust += smoothstep(0.82, 0.98, hash(floor(tloc * 7.5 + cellId * 5.0))) * dustAmt * 0.7;
-    vec3 dustCol = vec3(0.62, 0.48, 0.30) * (0.45 + heat * 0.55);
+    vec3 dustCol = vec3(0.55, 0.40, 0.75) * (0.45 + heat * 0.55);
     col.rgb = mix(col.rgb, dustCol, clamp(dust, 0.0, 1.0) * 0.80);
   }
 
@@ -238,41 +309,25 @@ void main() {
 }
 `;
 
-// The bolts' vertices: TimeTunnelModule.BOLTS bolts of BOLT_POINTS points each,
-// the first at the centre. They depend only on the clock, so the module walks
-// them once a frame instead of every pixel walking all of them.
-export const BOLTS = 4;
-export const BOLT_POINTS = 13;
-
-// Composites the two worlds. With `material`, it also maps the input onto the
-// tunnel and lights it; without, the module is a source showing the sketch.
-// `material` is 'shiny', for walls that repeat the input mirrored, or
-// 'classic', for the original shader's walls: the input clamped to the edge,
-// with u_travel the absolute clock times Speed, so in practice its leftmost
-// column, drawn as rings.
+// Composites the two worlds and lays the lightning over them. With
+// `material`, it also maps the input onto the tunnel, its walls repeating the
+// input mirrored, and lights it; without, the module is a source showing the
+// sketch.
 export const timetunnelBlendFrag = (material) => `
 precision highp float;
 varying vec2 vTexCoord;
 
 uniform sampler2D tex0;      // world A
 uniform sampler2D tex1;      // world B
+uniform sampler2D u_bolts;   // the lightning, from timetunnelBoltFrag
 uniform float u_mix;         // weight of world B
 uniform vec2 uResolution;
 uniform float u_time;        // seconds into the loop
 uniform float u_warp;        // depth of the warp-in zoom
 uniform float u_zt;          // phase of the warp-in zoom, 0..1
 uniform float u_rays;        // beams and streaks
-uniform float u_pit;         // the pit's mean radius
-uniform vec2 u_pitOff;       // the pit's wandering centre, in uv
-uniform vec2 u_wc1;          // the pit edge's three noise orbits
-uniform vec2 u_wc2;
-uniform vec2 u_wc3;
-uniform vec2 u_o2;
-uniform float u_bloomT;      // the bloom texture's drift
-uniform float u_rimPulse;
+uniform float u_gusts;       // the vortex gusts and sparks
 uniform float u_flicker;     // frame-to-frame brightness flicker
-uniform vec2 u_bolt[${BOLTS * BOLT_POINTS}];
-uniform vec4 u_boltEnv;      // each bolt's pulse, times Bolts
 uniform vec2 u_hueCS;        // cos and sin of Hue
 ${material ? `
 uniform sampler2D u_in;      // the material
@@ -285,21 +340,26 @@ uniform float u_refract;     // how far the normal bends the light
 ` : ''}
 
 ${NOISE}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
+  for (int i = 0; i < 4; i++) {
+    v += a * noise(p);
+    p = rot * p * 2.0 + vec2(13.7);
+    a *= 0.5;
+  }
+  return v;
+}
 
 vec3 hueRotate(vec3 c) {
   const vec3 k = vec3(0.57735027);
   return c * u_hueCS.x + cross(k, c) * u_hueCS.y + k * dot(k, c) * (1.0 - u_hueCS.x);
 }
 ${material ? `
-${material === 'classic' ? `
-// The input clamped to the edge, as the original shader read it
-vec4 wall(vec2 t) {
-  return texture2D(u_in, t);
-}` : `
 // The input mirrored on both axes, so the walls repeat without seams
 vec4 wall(vec2 t) {
   return texture2D(u_in, 1.0 - abs(1.0 - mod(t, 2.0)));
-}`}
+}
 
 // The original TimeTunnel: an inverse-radius tunnel, and its mirror top to
 // bottom, combined by max. rInv is depth, so the far wall is brighter.
@@ -324,14 +384,9 @@ void main() {
   float zoom = 1.0 + pow(ramp, 1.8) * u_warp;
   vec2 q = (uv - 0.5) / zoom + 0.5;
 
-  vec2 d = uv - 0.5;
-  vec2 aD = d * toAspect;
+  vec2 aD = (uv - 0.5) * toAspect;
   float aR = length(aD);
   float ang = atan(aD.y, aD.x);
-
-  vec2 dp = (uv - 0.5 - u_pitOff) * toAspect;
-  float rr = length(dp);
-  float aa = atan(dp.y, dp.x);
 ${material ? `
   // The material and its bump normal, from two neighbouring taps
   vec4 m = tunnel(q, aspect);
@@ -340,6 +395,9 @@ ${material ? `
   float hx = luma(tunnel(q + vec2(px.x, 0.0), aspect).rgb);
   float hy = luma(tunnel(q + vec2(0.0, px.y), aspect).rgb);
   vec3 N = normalize(vec3((h - hx) * u_bump * 4.0, (h - hy) * u_bump * 4.0, 1.0));
+
+  // The light comes from the centre
+  vec3 Ld = normalize(vec3(-aD / max(aR, 1e-4) * 0.8, 0.6));
 
   // The light field and the rays bend over the material's relief
   q += N.xy * u_refract * 0.02;
@@ -352,79 +410,47 @@ ${material ? `
   // Radiating speed beams and hyperspace streaks
   float beams = pow(abs(sin(ang * 24.0 + 0.4 * sin(ang * 7.0 + u_time * 1.3))), 50.0);
   vec2 bin = vec2(floor(ang * 34.0), floor(aR * 14.0 - u_time * 18.0));
-  float hh = hash(bin);
-  float streak = smoothstep(0.55, 0.82, hh);
-  vec3 streakCol = mix(vec3(1.0, 0.88, 0.60), vec3(1.0, 0.62, 0.25), hash(bin + 3.7));
+  float streak = smoothstep(0.55, 0.82, hash(bin));
+  vec3 streakCol = mix(vec3(1.0, 0.75, 1.05), vec3(0.85, 0.45, 1.00), hash(bin + 3.7));
   c = mix(c, streakCol, clamp((beams * (0.06 + ramp * 0.18) + streak * (0.10 + ramp * 0.34)) * u_rays, 0.0, 1.0));
 
-  // Textured noise so the streaks don't go flat
-  float tex = noise(uv * vec2(90.0, 56.0) + vec2(u_time * 2.0, u_time * 0.7));
-  c += (tex - 0.5) * (0.05 + ramp * 0.10);
+  // Gusts swirling with the tunnel's vortex, churning and flickering, and rare
+  // sharp sparks along it
+  if (u_gusts > 0.0) {
+    float vortex = ang + u_time * 1.1 / (0.35 + aR * 1.6);
+    vec2 gustPos = ring(vortex, aR * 5.0 + 1.0) + vec2(u_time * 0.40, -u_time * 0.26);
+    float gust = fbm(gustPos * 1.7);
+    float gustFine = fbm(gustPos * 4.3 + 7.3);
+    float churn = 0.5 + 0.5 * sin(u_time * 6.0 + gust * 24.0);
+    float churn2 = 0.5 + 0.5 * sin(u_time * 11.0 + gustFine * 30.0 + aR * 9.0);
+    float amp = (0.055 + ramp * 0.15 + churn * churn2 * 0.045) * u_gusts;
+    vec3 gustCol = mix(vec3(0.45, 0.18, 0.70), vec3(0.95, 0.55, 1.05), gustFine);
+    c += gustCol * (gust * 0.75 + gustFine * 0.25 - 0.5) * 2.0 * amp;
+    c += vec3(0.85, 0.70, 1.05) * smoothstep(0.62, 0.95, gust * gustFine * (0.6 + 0.4 * churn2)) * amp * 1.6;
+    float spark = step(0.93, hash(vec2(floor(u_time * 14.0), floor(ang * 40.0)))) * smoothstep(0.75, 0.15, aR);
+    c += vec3(1.0, 0.80, 1.10) * spark * (0.25 + ramp * 0.55) * u_gusts;
+  }
 
   // Bright core burst at the peak of the zoom
   float flash = smoothstep(0.04, 0.24, u_zt) * (1.0 - smoothstep(0.26, 0.52, u_zt));
-  c = mix(c, vec3(1.0, 0.97, 0.90), flash * flash * smoothstep(0.85, 0.32, aR) * 0.11);
-
-  // The black pit, its edge writhing on three octaves of noise
-  float fringeR = u_pit
-                + (noise(ring(aa, 2.0) + u_wc1) - 0.5) * 0.12
-                + (noise(ring(aa, 3.5) + u_wc2) - 0.5) * 0.065
-                + (noise(ring(aa, 5.0) + u_wc3) - 0.5) * 0.030;
-  float centerMask = u_pit > 0.0 ? smoothstep(fringeR + 0.03, fringeR - 0.03, rr) : 0.0;
-  c = mix(c, vec3(0.0), centerMask);
-
-  // Lightning. Nothing it draws reaches past rr = 0.41, so only the middle
-  // of the frame walks the bolts.
-  vec3 amber = vec3(0.98, 0.58, 0.16);
-  if (rr < 0.42) {
-    float line = 0.0, glow = 0.0, bloom = 0.0;
-    for (int b = 0; b < ${BOLTS}; b++) {
-      float env = b == 0 ? u_boltEnv.x : b == 1 ? u_boltEnv.y : b == 2 ? u_boltEnv.z : u_boltEnv.w;
-      if (env < 0.002) continue;
-      float best = 8.0;
-      vec2 pos = u_bolt[b * ${BOLT_POINTS}];
-      for (int i = 1; i < ${BOLT_POINTS}; i++) {
-        vec2 next = u_bolt[b * ${BOLT_POINTS} + i];
-        vec2 s = next - pos;
-        float t = clamp(dot(dp - pos, s) / max(dot(s, s), 1e-6), 0.0, 1.0);
-        best = min(best, length(dp - pos - s * t));
-        pos = next;
-      }
-      line += exp(-best * 95.0) * env;
-      glow += exp(-best * 26.0) * 0.8 * env;
-      bloom += exp(-best * 10.0) * env;
-    }
-    bloom *= 0.55 + 0.5 * noise(ring(aa, 1.0) * 9.0 + vec2(0.0, rr * 20.0 - u_bloomT));
-    float bloomMask = smoothstep(0.36, 0.10, rr + (noise(ring(aa, 1.0) * 6.0 + u_o2) - 0.5) * 0.10);
-    c += amber * (glow + bloom) * bloomMask * 0.45;
-    c += vec3(1.0, 0.88, 0.70) * line * centerMask * 0.9;
-  }
-
-  // Thin amber rim round the pit, and a soft halo hugging it
-  if (u_pit > 0.0) {
-    float rim = smoothstep(0.022, 0.0, abs(rr - fringeR));
-    c += amber * rim * u_rimPulse * 0.6;
-    float halo = exp(-pow((rr - fringeR - 0.030) / 0.085, 2.0));
-    c += amber * halo * (0.05 + 0.05 * u_rimPulse);
-  }
-
+  c = mix(c, vec3(0.95, 0.80, 1.05), flash * flash * smoothstep(0.85, 0.32, aR) * 0.11);
   c *= u_flicker;
+
+  // The lightning, over the tunnel as the sketch's canvas was: premultiplied,
+  // and since every pass of it is full blue, blue is its alpha
+  vec3 bolt = texture2D(u_bolts, uv).rgb;
+  c = bolt + c * (1.0 - min(bolt.b, 1.0));
+
   c = hueRotate(c);
 ${material ? `
-  // The tunnel's light falls on the material from the pit. Flat material is
-  // lit by the light as it is; relief facing the pit takes more and glints.
+  // The tunnel's light falls on the material from the centre. Flat material
+  // is lit by the light as it is; relief facing the centre takes more and
+  // glints. WALL_GAIN scales the whole response.
   vec3 L = max(c, 0.0);
-  vec3 Ld = normalize(vec3(-dp / max(rr, 1e-4) * 0.8, 0.6));
   float diff = max(dot(N, Ld), 0.0) / 0.6;
   float spec = pow(max(dot(N, normalize(Ld + vec3(0.0, 0.0, 1.0))), 0.0), 32.0);
-  vec3 alb = min(m.rgb, vec3(2.0)) * (1.0 - centerMask);
-  c += alb * (0.08 + L * 2.5 * diff) * u_light + L * spec * u_shine * 3.0;
-${material === 'classic' ? `
-  // The pit is a window onto the Classic picture, unlit and clamped as the
-  // original's 8-bit output was, so its glow shows at the end of the tunnel.
-  // It is sampled at uv, not q: through the warp-in's zoom, its white centre
-  // would fill the pit.
-  if (centerMask > 0.0) c += min(tunnel(uv, aspect).rgb, vec3(1.0)) * centerMask;` : ''}
+  vec3 alb = min(m.rgb, vec3(2.0));
+  c += (alb * (0.08 + L * 2.5 * diff) * u_light + L * spec * u_shine * 3.0) * ${WALL_GAIN};
 ` : ''}
   c += (hash(gl_FragCoord.xy + fract(u_time * 11.3) * 57.0) - 0.5) * 0.07;
 
@@ -432,29 +458,38 @@ ${material === 'classic' ? `
 }
 `;
 
-// Classic: the original TimeTunnel shader, unchanged, for patches made with it.
-// It reads its input clamped to the edge with an offset that grows with the
-// absolute clock, so in practice it shows the input's leftmost column.
-export const timetunnelClassicFrag = `
+// The lightning, through SegmentRenderer (latkSegmentVert): each segment of a
+// bolt's branches as the sketch's three canvas strokes, a wide faint glow, a
+// narrower one and a bright core, each round-capped and as wide as the
+// sketch's at its branch's level. A segment's colour key carries its bolt's
+// fade in red and its branch's level in green. The buffer is drawn with
+// LIGHTEST, so where a branch's short segments overlap at their joints they
+// don't add, as one canvas path doesn't.
+export const timetunnelBoltFrag = `
 precision highp float;
-varying vec2 vTexCoord;
-uniform sampler2D tex0;
-uniform float time;
-uniform vec2 uResolution;
-uniform float zoom;
-uniform float speed;
+uniform float uPx;           // one of the sketch's px, in scope units
+uniform float uFeather;      // one physical pixel, in scope units
+uniform float uStrength;     // Bolts
+varying vec3 vUvl;
+varying vec3 vRgb;
+
+float cover(float d, float width) {
+  return clamp((width * 0.5 * uPx - d) / uFeather + 0.5, 0.0, 1.0);
+}
 
 void main() {
-  vec2 uv = zoom * (vTexCoord - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
-  float rInv = 1.0 / length(uv);
-  uv = uv * rInv - vec2(rInv + time * speed, 0.5);
-  vec4 col = texture2D(tex0, uv) * rInv / 2.0;
-
-  vec2 flipped = zoom * (vec2(vTexCoord.x, 1.0 - vTexCoord.y) - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
-  float rInvF = 1.0 / length(flipped);
-  flipped = flipped * rInvF - vec2(rInvF + time * speed, 0.5);
-  vec4 colF = texture2D(tex0, flipped) * rInvF / 2.0;
-
-  gl_FragColor = max(col, colF);
+  float u = vUvl.x, len = vUvl.z;
+  float d = u < 0.0 ? length(vUvl.xy) : u > len ? length(vec2(u - len, vUvl.y)) : abs(vUvl.y);
+  float a = vRgb.r * uStrength;
+  float level = floor(vRgb.g * 255.0 + 0.5);
+  float w = level + 1.0;
+  vec3 c = vec3(120.0, 50.0, 255.0) / 255.0 * min(0.10 * a, 1.0) * cover(d, 8.0 * w)
+         + vec3(150.0, 80.0, 255.0) / 255.0 * min(0.35 * a, 1.0) * cover(d, 2.5 * w)
+         + vec3(230.0, 210.0, 255.0) / 255.0 * min(0.90 * a, 1.0) * cover(d, 0.7 + 0.5 * level);
+  gl_FragColor = vec4(min(c, vec3(1.0)), 0.0);
 }
 `;
+
+// The widest stroke's half width in the sketch's px: the glow round a trunk,
+// whose level is 3
+export const BOLT_REACH = 16;
