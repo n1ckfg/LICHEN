@@ -1,6 +1,7 @@
 import { createModule, createModuleByUid, getRegistry } from './moduleRegistry.js';
 import { vertSrc } from './shaders/vert.js';
 import { letterbox } from './frame.js';
+import { seedField } from './seedField.js';
 const blitFrag = `
 precision highp float;
 varying vec2 vTexCoord;
@@ -355,6 +356,7 @@ export class NodeGraphUI {
     this._dropdownMenu = null;     // { el, nodeId, paramName, highlighted } for the open dropdown param
     this._drawTime = 0;            // performance.now() of this frame's draw() and the one before,
     this._prevDrawTime = 0;        // so a trigger that fired between them flashes however slow the frame
+    this._seedField = null;        // { el, nodeId, paramName }: the Seed button a right-click made a text field
 
     this._createPalette();
     this._addDefaultNodes();
@@ -952,6 +954,51 @@ export class NodeGraphUI {
     return null;
   }
 
+  // A Seed button as a text field holding its seed (see js/seedField.js).
+  // Enter fires the trigger with the seed typed there; Escape or a click
+  // elsewhere leaves it be. _updateSeedField() keeps the field on the button
+  // through pan and zoom.
+  _openSeedField(nodeId, paramName) {
+    this._closeSeedField();
+    const mod = this.pipeline.graph.nodes.get(nodeId);
+    const el = seedField(String(mod.triggerText(paramName) ?? ''), {
+      close: () => { if (this._seedField?.el === el) this._seedField = null; },
+      apply: (seed) => this.pipeline.graph.nodes.get(nodeId)?.fireTrigger(paramName, seed),
+    });
+    el.classList.add('on-node');
+    this._seedField = { el, nodeId, paramName };
+    document.body.appendChild(el);
+    this._updateSeedField();
+    el.focusAll();
+  }
+
+  _updateSeedField() {
+    const field = this._seedField;
+    if (!field) return;
+    const mod = this.pipeline.graph.nodes.get(field.nodeId);
+    const paramIndex = mod ? Object.keys(mod.params).indexOf(field.paramName) : -1;
+    // Close once the node is gone or folded up, or something is fullscreen
+    if (paramIndex < 0 || mod.collapsed || this.fullscreenMonitor !== null) {
+      this._closeSeedField();
+      return;
+    }
+    const r = this._dropdownRect(mod, paramIndex);
+    const at = this.worldToScreen(r.x, r.y);
+    const el = field.el;
+    el.style.left = `${at.x}px`;
+    el.style.top = `${at.y}px`;
+    el.style.width = `${r.w}px`;
+    el.style.height = `${r.h}px`;
+    el.style.transform = `scale(${this.zoom})`;
+  }
+
+  _closeSeedField() {
+    // Without applying anything
+    const field = this._seedField;
+    this._seedField = null;
+    field?.el.cancel();
+  }
+
   _isControlled(nodeId, paramName) {
     return this.pipeline.graph.controlConnections.some(
       c => c.toId === nodeId && c.paramName === paramName
@@ -1494,6 +1541,7 @@ export class NodeGraphUI {
     // Historical-info popup and dropdown menu are DOM overlays, so they update outside the canvas passes
     this._updateInfoPopup();
     this._updateDropdownMenu();
+    this._updateSeedField();
 
     // Draw fullscreen module if active
     if (this.fullscreenMonitor !== null) {
@@ -2279,8 +2327,18 @@ export class NodeGraphUI {
       return;
     }
 
-    // Right-click: disconnect control cable on knob, or delete cable/node
+    // Right-click: edit a Seed button's seed, disconnect control cable on knob, or delete cable/node
     if (button === this.p.RIGHT) {
+      // A Seed button becomes a text field. Other trigger buttons ignore it.
+      const triggerHit = this.hitTestTrigger(world.x, world.y);
+      if (triggerHit) {
+        if (this.pipeline.graph.nodes.get(triggerHit.nodeId).takesSeed(triggerHit.paramName)) {
+          // After the press: its default action moves focus to the page, which
+          // would blur, and so close, a field focused now
+          setTimeout(() => this._openSeedField(triggerHit.nodeId, triggerHit.paramName));
+        }
+        return;
+      }
       const knobHit = this.hitTestKnobPort(world.x, world.y);
       if (knobHit && this._isControlled(knobHit.nodeId, knobHit.paramName)) {
         const cc = this.pipeline.graph.controlConnections.find(

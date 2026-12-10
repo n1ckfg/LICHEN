@@ -150,18 +150,29 @@ export class Module {
 
   // A trigger param (widget: 'trigger') fires on a click of its button, or when
   // a control cable driving it rises through 0.5. Modules act in onTrigger().
-  fireTrigger(name) {
+  // A trigger that takesSeed() is also fired with the seed typed into its
+  // button's field (see js/seedField.js); otherwise seed is undefined.
+  fireTrigger(name, seed) {
     this.triggeredAt[name] = performance.now();
-    this.onTrigger(name);
+    this.onTrigger(name, seed);
   }
 
-  onTrigger(name) {
-    // Override in subclasses
+  // A trigger named `reseed` is a Seed button: it draws a fresh seed, or uses
+  // the one typed into its field, and its button shows it. Every module with
+  // one shares this. A module that handles triggers of its own passes the rest
+  // on with super.onTrigger(name, seed).
+  onTrigger(name, seed) {
+    if (name === 'reseed') this.randomize(seed);
   }
 
-  // Text on a trigger param's button
+  // Whether a right-click turns the trigger's button into a seed field
+  takesSeed(name) {
+    return name === 'reseed';
+  }
+
+  // Text on a trigger param's button, and what its seed field opens with
   triggerText(name) {
-    return '';
+    return name === 'reseed' ? (this.seed ?? '') : '';
   }
 
   // What a patch keeps of a node beyond its params, as plain JSON, or null for

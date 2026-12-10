@@ -501,8 +501,9 @@ export class YellowtailModule extends Module {
   }
 
   // One random stroke. _drawStrokes() draws it over the next frames.
-  addRandomStroke() {
-    this.strokeSeed = StringSeed.generateSeed(4);
+  // From a fresh seed, or the one typed into the Seed button's field
+  addRandomStroke(seed = StringSeed.generateSeed(4)) {
+    this.strokeSeed = seed;
     const { pts, tempo } = randomStroke(this.strokeSeed, this.w, this.h);
     const id = this._takeGesture();
     this.gestureArray[id].addPoint(pts[0].x, pts[0].y);
@@ -530,8 +531,13 @@ export class YellowtailModule extends Module {
     this.pens = this.pens.filter(pen => pen.next < pen.pts.length);
   }
 
-  onTrigger(name) {
-    if (name === 'stroke') this.addRandomStroke();
+  onTrigger(name, seed) {
+    if (name === 'stroke') this.addRandomStroke(seed);
+  }
+
+  // Its Seed button is a stroke's seed, so a typed one draws that stroke
+  takesSeed(name) {
+    return name === 'stroke';
   }
 
   triggerText(name) {

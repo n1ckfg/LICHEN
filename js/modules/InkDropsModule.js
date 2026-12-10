@@ -801,14 +801,6 @@ export class InkDropsModule extends Module {
     if (key === 'c' || key === 'C') this._pendingClear = true;
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
-  }
-
   dispose() {
     this.accumA = null;
     this.accumB = null;

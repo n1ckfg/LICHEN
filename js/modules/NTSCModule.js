@@ -164,14 +164,6 @@ export class NTSCModule extends Module {
     this.size = null;
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? (this.seed ?? '') : '';
-  }
-
   _pass(shader, fbo, setup) {
     const g = this.glCanvas;
     fbo.begin();

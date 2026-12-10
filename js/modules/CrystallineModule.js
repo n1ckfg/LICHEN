@@ -131,14 +131,6 @@ export class CrystallineModule extends Module {
     this.copyShader = null;
     super.dispose();
   }
-
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
-  }
 }
 
 registerModule('Crystalline', CrystallineModule);

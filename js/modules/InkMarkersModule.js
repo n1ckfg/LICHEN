@@ -235,13 +235,9 @@ export class InkMarkersModule extends Module {
     this._paperType = -1;
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-    else if (name === 'clear') this.clear();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
+  onTrigger(name, seed) {
+    if (name === 'clear') this.clear();
+    else super.onTrigger(name, seed);
   }
 
   // The picture as a PNG, at the framebuffer's full size

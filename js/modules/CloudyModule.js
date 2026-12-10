@@ -53,14 +53,6 @@ export class CloudyModule extends Module {
     this.renderQuad();
     this.outputFBO.end();
   }
-
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
-  }
 }
 
 registerModule('Cloudy', CloudyModule);

@@ -311,15 +311,10 @@ export class SwarmModule extends Module {
     this._reset();
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') {
-      this.randomize();
-      this._reset();
-    }
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
+  // Seed starts the flock again on its new params
+  onTrigger(name, seed) {
+    super.onTrigger(name, seed);
+    if (name === 'reseed') this._reset();
   }
 
   dispose() {

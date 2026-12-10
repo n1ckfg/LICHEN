@@ -8,6 +8,7 @@
 // document can build it.
 
 import { ColorPalette } from '../palette/ColorPalette.js';
+import { seedField } from '../../seedField.js';
 
 function el(tag, css, text, className) {
   const e = document.createElement(tag);
@@ -114,6 +115,19 @@ export class WetPaintPanel {
     action('Clear', () => this.mod.fireTrigger('clear'));
     action('Save Image', () => this.mod.saveImage());
     this._seedButton = action('Seed', () => this.mod.fireTrigger('reseed'));
+    // Right-click makes it a text field for the seed, as on the node's Seed
+    // button (see js/seedField.js)
+    this._seedButton.oncontextmenu = (e) => {
+      e.preventDefault();
+      const button = this._seedButton;
+      const field = seedField(this.mod.triggerText('reseed'), {
+        close: () => { button.style.display = ''; },
+        apply: (seed) => this.mod.fireTrigger('reseed', seed),
+      });
+      button.style.display = 'none';
+      button.after(field);
+      field.focusAll();
+    };
     this._seedButton.style.flexBasis = '100%';
     this._seedButton.style.fontFamily = MONO;
     root.appendChild(actions);
@@ -172,8 +186,12 @@ export class WetPaintPanel {
     const css = this.mod.brushCss();
     if (changed('swatch', css)) this._swatch.style.background = css;
 
-    const seed = this.mod.seed ? `Seed ${this.mod.seed}` : 'Seed';
+    const seed = this._seedLabel();
     if (changed('seed', seed)) this._seedButton.textContent = seed;
+  }
+
+  _seedLabel() {
+    return this.mod.seed ? `Seed ${this.mod.seed}` : 'Seed';
   }
 
   dispose() {

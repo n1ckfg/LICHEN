@@ -340,14 +340,6 @@ export class TimeTunnelModule extends Module {
     for (const w of this.worlds) { const r = w.read; w.read = w.draw; w.draw = r; }
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
-  }
-
   dispose() {
     for (const w of this.worlds) { w.read = null; w.draw = null; }
     this.worlds = [];

@@ -261,13 +261,9 @@ export class WetPaintModule extends Module {
     this._pendingClear = true;
   }
 
-  onTrigger(name) {
-    if (name === 'reseed') this.randomize();
-    else if (name === 'clear') this.clear();
-  }
-
-  triggerText(name) {
-    return name === 'reseed' ? this.seed : '';
+  onTrigger(name, seed) {
+    if (name === 'clear') this.clear();
+    else super.onTrigger(name, seed);
   }
 
   // Every buffer came back cleared at the new size, so the sheet starts again;
