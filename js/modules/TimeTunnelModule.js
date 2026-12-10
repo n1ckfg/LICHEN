@@ -60,6 +60,10 @@ export class TimeTunnelModule extends Module {
       shine: { id: '5503', value: 1, min: 0, max: 3, step: 0.01, label: 'Shine', random: [0.2, 2] },
       refract: { id: 'ce07', value: 0.5, min: 0, max: 3, step: 0.01, label: 'Refract', random: [0, 1.5] },
       hue: { id: 'f13d', value: 0, min: 0, max: 6.28, step: 0.01, label: 'Hue', random: true },
+      // How finely the two feedback worlds render: Half draws them at half the
+      // frame's pixel density, which costs about a quarter as much. It is not
+      // part of the seed, so Seed never changes it.
+      detail: { id: '1739', value: 0, min: 0, max: 1, step: 1, label: 'Detail', widget: 'dropdown', valueLabels: ['Full', 'Half'] },
       reseed: { id: 'ed45', value: 0, min: 0, max: 1, step: 1, label: 'Seed', widget: 'trigger' },
     };
 
@@ -100,14 +104,37 @@ export class TimeTunnelModule extends Module {
   }
 
   _makeWorld(offset) {
-    return {
-      offset,
-      read: this.createFramebuffer(),
-      draw: this.createFramebuffer(),
-      age: 0,
-      spinT: 0,
-      epoch: null,
-    };
+    const w = { offset, read: null, draw: null, half: false, age: 0, spinT: 0, epoch: null };
+    this._allocWorld(w, false);
+    return w;
+  }
+
+  // At Full the worlds' buffers are sized with the frame, as every other buffer
+  // is. At Half they have an explicit size, which p5 leaves alone, so
+  // _syncWorlds() follows the frame's size and density for them.
+  _allocWorld(w, half) {
+    w.read?.remove();
+    w.draw?.remove();
+    const opt = half
+      ? { width: this.glCanvas.width, height: this.glCanvas.height, density: this.pixelDensity * 0.5 }
+      : {};
+    w.read = this.createFramebuffer(opt);
+    w.draw = this.createFramebuffer(opt);
+    w.half = half;
+  }
+
+  // New buffers start black, so a world remade mid-loop builds up again from
+  // nothing, as it does at the start of each of its loops.
+  _syncWorlds() {
+    const half = Math.round(this.params.detail.value) === 1;
+    for (const w of this.worlds) {
+      const stale = w.half !== half || (half && (
+        w.draw.width !== this.glCanvas.width || w.draw.height !== this.glCanvas.height ||
+        w.draw.density !== this.pixelDensity * 0.5));
+      if (!stale) continue;
+      this._allocWorld(w, half);
+      this._resetWorld(w);
+    }
   }
 
   _resetWorld(w) {
@@ -135,7 +162,8 @@ export class TimeTunnelModule extends Module {
     glCanvas.shader(this.shader);
     this.shader.setUniform('u_prev', w.read);
     this.shader.setUniform('u_noise', this.lattice);
-    this.shader.setUniform('uResolution', this.fragResolution());
+    // The world's own pixels, which are the frame's at Full
+    this.shader.setUniform('uResolution', [w.draw.width * w.draw.density, w.draw.height * w.draw.density]);
     this.shader.setUniform('u_age', w.age);
     this.shader.setUniform('u_spinT', w.spinT);
     this.shader.setUniform('u_trail', p.trail.value);
@@ -295,6 +323,7 @@ export class TimeTunnelModule extends Module {
       this.latticeReady = true;
     }
 
+    this._syncWorlds();
     for (const w of this.worlds) {
       const u = this.cycles - w.offset;
       const epoch = Math.floor(u);
@@ -341,7 +370,7 @@ export class TimeTunnelModule extends Module {
   }
 
   dispose() {
-    for (const w of this.worlds) { w.read = null; w.draw = null; }
+    for (const w of this.worlds) { w.read?.remove(); w.draw?.remove(); w.read = null; w.draw = null; }
     this.worlds = [];
     this.blendShader = null;
     this.plainShader = null;
