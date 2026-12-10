@@ -56,6 +56,7 @@ uniform float u_time;        // scene clock; the current evolves on it
 uniform float u_flowStep;    // current strength x this frame's scene seconds
 uniform vec4 u_stir[${PROTO_MAX_STIR}];   // xy: segment, zw: wake displacement this frame (field uv)
 uniform int u_numStir;
+uniform vec2 u_flowOff;      // seeded offset into the current's noise (0 = the unseeded layout)
 
 #define FLOW_GAIN 0.035      // q-units per second per unit potential gradient
 #define FLOW_EDGE 0.12       // width of the border the current turns along
@@ -83,8 +84,8 @@ float vnoise(vec3 p) {
 // Stream function in q (short-axis-normalised, centred) space. Centred noise,
 // so the border envelope doesn't leave a standing circulation round the frame.
 float potential(vec2 q, vec2 halfExt) {
-  float p = (vnoise(vec3(q * 1.6, u_time * 0.05)) - 0.5)
-          + (vnoise(vec3(q * 3.7 + 17.0, u_time * 0.08)) - 0.5) * 0.4;
+  float p = (vnoise(vec3(q * 1.6 + u_flowOff, u_time * 0.05)) - 0.5)
+          + (vnoise(vec3(q * 3.7 + 17.0 + u_flowOff, u_time * 0.08)) - 0.5) * 0.4;
   vec2 e = halfExt - abs(q);   // distance to the nearer edge on each axis
   return p * smoothstep(0.0, FLOW_EDGE, e.x) * smoothstep(0.0, FLOW_EDGE, e.y);
 }
@@ -346,6 +347,7 @@ uniform vec2 u_resolution;
 uniform float u_time;
 uniform sampler2D u_texture;
 uniform float u_bandingStrength;
+uniform vec2 u_bandOff;      // seeded offset into the vein network's noise
 
 float hash(float n) {
   return fract(sin(n) * 43758.5453123);
@@ -373,7 +375,7 @@ void main() {
   // slowly so the network reshapes rather than slides. This was a lattice of
   // sin(50x) * sin(50y), which under the greyscale grade read as a regular
   // grid of dots over the whole frame.
-  vec2 p = vTexCoord * (u_resolution / min(u_resolution.x, u_resolution.y)) * 7.0;
+  vec2 p = vTexCoord * (u_resolution / min(u_resolution.x, u_resolution.y)) * 7.0 + u_bandOff;
   float f = noise(p + u_time * vec2(0.03, 0.02)) * 0.65
           + noise(p * 2.1 + 13.0 + u_time * vec2(-0.04, 0.03)) * 0.35;
   float ridge = 1.0 - abs(f - 0.5) * 2.0;
@@ -496,6 +498,10 @@ uniform sampler2D u_protozoa;
 uniform sampler2D u_mean;    // 1x1; frame-wide mean pigment density in alpha
 uniform float u_gain;        // bloom weight at PIGMENT_TARGET density
 uniform float u_hue;         // first accent's hue; the second is its complement
+// Seeded layout. All zero but the snakes' (0, 1, 0, 1) gives the unseeded one.
+uniform vec4 u_snakes;       // xy: the two 2D snakes' path seeds, zw: the two 3D snakes' phases
+uniform vec2 u_swampOff;     // offset into the swamp's noise: water, weed, gas and bubbles
+uniform vec4 u_fly;          // fireflies' path phases: xy shared, zw per firefly
 
 #define PI 3.14159265359
 #define SEG_LAG ${PROTO_SEG_LAG.toFixed(4)}
@@ -721,12 +727,13 @@ vec2 mapSnake3D(vec3 p, float t, float phase) {
 // Swamp background — a height field, not a distance field, which is why it is
 // blended in with a wide smin radius
 float swampBG2D(vec2 p, float t) {
-  float water = sin(p.y * 8.0 + t * 0.5) * 0.15 + fbm2(p * 2.0 + t * 0.1, 4) * 0.2;
+  vec2 np = p + u_swampOff;
+  float water = sin(p.y * 8.0 + t * 0.5) * 0.15 + fbm2(np * 2.0 + t * 0.1, 4) * 0.2;
 
   float foliage = 0.0;
   for (int i = 0; i < 5; i++) {
     float layer = float(i) * 0.2 - 0.4;
-    float n = fbm2(p * 3.0 + vec2(t * 0.02, 0.0) + float(i) * 100.0, 3);
+    float n = fbm2(np * 3.0 + vec2(t * 0.02, 0.0) + float(i) * 100.0, 3);
     foliage += smoothstep(0.5, 0.7, n) * exp(-abs(p.y - layer) * 8.0) * 0.15;
   }
 
@@ -746,8 +753,8 @@ float swampBG2D(vec2 p, float t) {
     float cyc = t * 0.12 + fi / 3.0;
     float id = floor(cyc);
     float ph = cyc - id;
-    vec2 center = hash2(vec2(fi, id)) * 2.0 - 1.0 + vec2(sin(ph * 3.0 + fi) * 0.05, ph * 0.5);
-    float r = 0.05 + hash(fi * 7.0 + id) * 0.08;
+    vec2 center = hash2(vec2(fi, id) + u_swampOff) * 2.0 - 1.0 + vec2(sin(ph * 3.0 + fi) * 0.05, ph * 0.5);
+    float r = 0.05 + hash(fi * 7.0 + id + u_swampOff.x) * 0.08;
     float life = sin(ph * PI);
     bubbles += (1.0 - smoothstep(r * 0.8, r, length(p - center))) * life * life;
   }
@@ -761,14 +768,15 @@ vec3 swampColor(vec2 p, float t) {
   vec3 rotCol = vec3(0.12, 0.10, 0.05);
   vec3 slimeCol = vec3(0.06, 0.15, 0.04);
 
-  float water = sin(p.y * 8.0 + t * 0.5) * 0.15 + fbm2(p * 2.0 + t * 0.1, 4) * 0.2;
+  vec2 np = p + u_swampOff;
+  float water = sin(p.y * 8.0 + t * 0.5) * 0.15 + fbm2(np * 2.0 + t * 0.1, 4) * 0.2;
   float blend = smoothstep(-0.1, 0.1, water);
 
   vec3 col = mix(mudCol, waterCol, blend);
-  col = mix(col, rotCol, smoothstep(0.0, 0.3, fbm2(p * 4.0 + t * 0.05, 3)));
-  col += slimeCol * smoothstep(0.6, 0.8, fbm2(p * 5.0 - t * 0.03, 3));
+  col = mix(col, rotCol, smoothstep(0.0, 0.3, fbm2(np * 4.0 + t * 0.05, 3)));
+  col += slimeCol * smoothstep(0.6, 0.8, fbm2(np * 5.0 - t * 0.03, 3));
 
-  col += vec3(0.15, 0.12, 0.08) * pow(smoothstep(0.7, 1.0, fbm2(p * 10.0 + t * 0.2, 2)), 3.0);
+  col += vec3(0.15, 0.12, 0.08) * pow(smoothstep(0.7, 1.0, fbm2(np * 10.0 + t * 0.2, 2)), 3.0);
 
   return col;
 }
@@ -821,10 +829,10 @@ vec3 getSnakeColor(vec2 p, vec3 n, float t, float matId) {
 //   y = material of the nearest surface (0 body, 1 head, 2 eye)
 //   z = how far the nearest foreground surface is past the water line
 vec3 sceneMap(vec2 p, float t, float ft) {
-  vec2 s1 = snakeSDF2D(p, ft, 0.0);
-  vec2 s2 = snakeSDF2D(p, ft, 1.0);
-  vec2 s3 = mapSnake3D(vec3(p, 0.0), ft, 0.0);
-  vec2 s4 = mapSnake3D(vec3(p, 0.0), ft, 1.0);
+  vec2 s1 = snakeSDF2D(p, ft, u_snakes.x);
+  vec2 s2 = snakeSDF2D(p, ft, u_snakes.y);
+  vec2 s3 = mapSnake3D(vec3(p, 0.0), ft, u_snakes.z);
+  vec2 s4 = mapSnake3D(vec3(p, 0.0), ft, u_snakes.w);
   float bg = swampBG2D(p, t);
 
   // Nearest foreground surface, resolved in one sweep. A chain of else-ifs
@@ -899,7 +907,7 @@ void main() {
 
   color *= 0.7 + 0.3 * smoothstep(-0.5, 0.5, d);
 
-  float gas = fbm3(vec3(uv * 0.8, 0.0) + vec3(t * 0.08, 0.0, t * 0.04));
+  float gas = fbm3(vec3(uv * 0.8 + u_swampOff, 0.0) + vec3(t * 0.08, 0.0, t * 0.04));
   gas = smoothstep(0.35, 0.75, gas) * 0.25;
   color += vec3(0.06, 0.12, 0.03) * gas;
 
@@ -943,7 +951,8 @@ void main() {
   // Fireflies, drifting and pulsing on the foreground clock
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
-    vec2 fp = vec2(sin(ft * 0.6 + fi * 2.1) * 3.5, cos(ft * 0.4 + fi * 1.3) * 3.5);
+    vec2 fp = vec2(sin(ft * 0.6 + fi * (2.1 + u_fly.z) + u_fly.x) * 3.5,
+                   cos(ft * 0.4 + fi * (1.3 + u_fly.w) + u_fly.y) * 3.5);
     fp.y += sin(ft * 1.2 + fi * 1.7) * 0.6 + 1.2;
     float fd = length(uv - fp);
     // smootherstep on the falloff so they swell in and out instead of blinking

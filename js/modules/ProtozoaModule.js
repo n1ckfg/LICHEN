@@ -40,9 +40,69 @@ const PALETTE = [
 
 const AMBIENT = 14;                  // free-drifting colonies
 const TRAIL_SEGS = [0, 3, 6, 9];     // which body segments emit
-const SNAKE_SEEDS = [0.0, 1.0];
+const SNAKE_COUNT = 2;               // 2D snakes, each with trails and a wake
 const SNAKE_SEGS = 12;               // body segments, as in snakeSDF2D
 const WAKE = 0.5;                    // share of a segment's motion its wake carries
+
+// A 32-bit PRNG (mulberry32), as Yellowtail's, so a seed always lays out the
+// same swamp
+function mulberry32(a) {
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// FNV-1a over the seed's characters. A seed is one 4-digit slice per param,
+// far longer than parseInt can hold, and every digit should move the layout.
+function hashSeed(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+// Where everything sits, drawn from the node's seed. A null seed (a patch
+// saved before seeds existed) gets the fixed layout every node used to have:
+// golden-angle drifters, snakes 0 and 1, and no noise offsets.
+function protozoaLayout(seed) {
+  if (!seed) {
+    return {
+      drifterPhases: Array.from({ length: AMBIENT }, (_, i) => i * 2.399963),
+      snakes: [0.0, 1.0],
+      snakes3D: [0.0, 1.0],
+      flowOff: [0, 0],
+      bandOff: [0, 0],
+      swampOff: [0, 0],
+      fly: [0, 0, 0, 0],
+    };
+  }
+  const rand = mulberry32(hashSeed(seed));
+  const span = (lo, hi) => lo + rand() * (hi - lo);
+  const TAU = Math.PI * 2;
+  // A drifter's path reads its phase at x1, x3.1, x1.7, x2.3 and x5, so a
+  // phase drawn over several turns puts each term somewhere unrelated.
+  const drifterPhases = Array.from({ length: AMBIENT }, () => span(0, 8 * TAU));
+  // The second snake keeps at least 0.8 rad from the first on its base path
+  // (and 0.3 of a half-turn for the 3D pair), so the two never swim as one.
+  const s0 = span(0, 8 * TAU);
+  const p0 = span(0, 8);
+  return {
+    drifterPhases,
+    snakes: [s0, s0 + span(0.8, TAU - 0.8)],
+    snakes3D: [p0, p0 + span(0.3, 1.7)],
+    // Noise offsets kept to a few dozen cells: the sin() hashes lose
+    // precision far from the origin
+    flowOff: [span(0, 32), span(0, 32)],
+    bandOff: [span(0, 32), span(0, 32)],
+    swampOff: [span(0, 32), span(0, 32)],
+    fly: [span(0, TAU), span(0, TAU), span(-1, 1), span(-1, 1)],
+  };
+}
 
 export class ProtozoaModule extends Module {
   static uid = '2c5a2e33';
@@ -117,14 +177,14 @@ export class ProtozoaModule extends Module {
     this.stirPrimed = false;
 
     // Ambient drifters wander the frame on deterministic sinusoidal paths;
-    // trail emitters ride the snake bodies. Built once, so a patch reloads to
-    // the same arrangement.
+    // trail emitters ride the snake bodies. Their phases, the snakes' paths
+    // and the noise fields' offsets come from the seed (_applyLayout), so a
+    // patch reloads to the same arrangement and each new node gets its own.
     this.drifters = [];
     for (let i = 0; i < AMBIENT; i++) {
-      const s = i * 2.399963;   // golden-angle spread
       this.drifters.push({
         col: PALETTE[i % PALETTE.length],
-        seed: s,
+        seed: 0,
         sx: 0.040 + (i % 5) * 0.011,
         sy: 0.034 + (i % 7) * 0.009,
         sx2: 0.085 + (i % 3) * 0.019,
@@ -136,14 +196,29 @@ export class ProtozoaModule extends Module {
     }
 
     // Every new swamp starts from its own seed. Patch loads and duplicates
-    // then restore the saved params and seed over this one.
+    // then restore the saved params and seed over this one, and process()
+    // lays the swamp out again from it.
     this.randomize();
+    this._applyLayout();
 
     // Both clocks are accumulated rather than scaled from an absolute time, so
     // turning Speed or Motion changes the rate without jumping the animation.
     this.time = 0;
     this.ftime = 0;
     this.lastTime = performance.now() / 1000;
+  }
+
+  // Lay the swamp out from this.seed. process() calls this whenever the seed
+  // has changed: the Seed button, a typed seed, a patch load or a duplicate.
+  _applyLayout() {
+    this.layoutSeed = this.seed;
+    const L = protozoaLayout(this.seed);
+    this.layout = L;
+    for (let i = 0; i < this.drifters.length; i++) this.drifters[i].seed = L.drifterPhases[i];
+    this.snakeUniform = [L.snakes[0], L.snakes[1], L.snakes3D[0], L.snakes3D[1]];
+    // The snakes jump to their new paths; without this the jump would land
+    // in the water as one huge wake
+    this.stirPrimed = false;
   }
 
   _simSize(glCanvas) {
@@ -238,10 +313,11 @@ export class ProtozoaModule extends Module {
       n++;
     }
 
-    for (let s = 0; s < SNAKE_SEEDS.length && n < PROTO_MAX_CELLS; s++) {
+    const snakes = this.layout.snakes;
+    for (let s = 0; s < SNAKE_COUNT && n < PROTO_MAX_CELLS; s++) {
       for (let k = 0; k < TRAIL_SEGS.length && n < PROTO_MAX_CELLS; k++) {
         const seg = TRAIL_SEGS[k];
-        const p = this._snakeSegPos(SNAKE_SEEDS[s], seg);
+        const p = this._snakeSegPos(snakes[s], seg);
         const uvp = this._sceneToUV(p[0], p[1]);
         const fade = 1.0 - seg / 14.0;
         const c = PALETTE[(s * 3 + k) % PALETTE.length];
@@ -262,10 +338,11 @@ export class ProtozoaModule extends Module {
   // Every body segment stirs the water: its wake moves the field by WAKE of
   // the distance the segment moved this frame. Returns the stirrer count.
   _updateStir(flow) {
-    const n = Math.min(SNAKE_SEEDS.length * SNAKE_SEGS, PROTO_MAX_STIR);
+    const n = Math.min(SNAKE_COUNT * SNAKE_SEGS, PROTO_MAX_STIR);
     const cur = this.stirCur, prev = this.stirPrev, a = this.stirArr;
+    const snakes = this.layout.snakes;
     for (let k = 0; k < n; k++) {
-      const p = this._snakeSegPos(SNAKE_SEEDS[Math.floor(k / SNAKE_SEGS)], k % SNAKE_SEGS);
+      const p = this._snakeSegPos(snakes[Math.floor(k / SNAKE_SEGS)], k % SNAKE_SEGS);
       const uvp = this._sceneToUV(p[0], p[1]);
       cur[k * 2] = uvp[0];
       cur[k * 2 + 1] = uvp[1];
@@ -287,6 +364,7 @@ export class ProtozoaModule extends Module {
     const now = performance.now() / 1000;
     const dt = Math.min(Math.max(now - this.lastTime, 0), MAX_DT);
     this.lastTime = now;
+    if (this.seed !== this.layoutSeed) this._applyLayout();
 
     const scaled = dt * this.params.speed.value;
     this.time += scaled;
@@ -310,6 +388,7 @@ export class ProtozoaModule extends Module {
       sh.setUniform('u_flowStep', flow * scaled);
       sh.setUniform('u_stir', this.stirArr);
       sh.setUniform('u_numStir', stirCount);
+      sh.setUniform('u_flowOff', this.layout.flowOff);
     });
 
     // 2. Diffuse: state[1] -> state[0]
@@ -346,6 +425,7 @@ export class ProtozoaModule extends Module {
       sh.setUniform('u_resolution', this.simRes);
       sh.setUniform('u_time', this.time);
       sh.setUniform('u_bandingStrength', this.params.banding.value);
+      sh.setUniform('u_bandOff', this.layout.bandOff);
     });
 
     // 6. Display grade with a soft temporal trail
@@ -379,6 +459,9 @@ export class ProtozoaModule extends Module {
       sh.setUniform('u_resolution', this.fragResolution());
       sh.setUniform('u_gain', this.params.gain.value);
       sh.setUniform('u_hue', this.params.hue.value);
+      sh.setUniform('u_snakes', this.snakeUniform);
+      sh.setUniform('u_swampOff', this.layout.swampOff);
+      sh.setUniform('u_fly', this.layout.fly);
     });
   }
 
