@@ -75,6 +75,7 @@ import './modules/MosaicModule.js';
 import './modules/OpticalFlowModule.js';
 import './modules/ResampleModule.js';
 import './modules/RestoreModule.js';
+import './modules/ScreenBlendModule.js';
 import './modules/SharpenModule.js';
 import './modules/TransformModule.js';
 import './modules/VideoMixerModule.js';

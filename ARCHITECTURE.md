@@ -131,7 +131,7 @@ With a fullscreen Monitor on a Restore M and nothing else in the patch, the page
 ### Module Categories
 
 - **Sources**: Camera, Image, Mesh, Video
-- **Utility**: Blur, Brcosa, Channel, ChromaKey, Crop, Delay, Displacer, Dither, Edges, Example, Inpainter, Levels, LUT, Matte, Mosaic, OpticalFlow, Resample, Restore, Sharpen, Slitscan, Transform, VideoMixer
+- **Utility**: Blur, Brcosa, Channel, ChromaKey, Crop, Delay, Displacer, Dither, Edges, Example, Inpainter, Levels, LUT, Matte, Mosaic, OpticalFlow, Resample, Restore, ScreenBlend, Sharpen, Slitscan, Transform, VideoMixer
 - **Control**: Calculator, Constant, Random, Remap, Skeleton
 - **Generative**: Cloudy, Coils, Conway, Crystalline, GridGuys, LetterForms, Protozoa, SpiralGalaxy, Swarm, TimeTunnel, Whitney, Yellowtail
 - **Drawing**: InkDrops, InkMarkers, WetPaint
@@ -1208,6 +1208,18 @@ The VideoMixer module (`js/modules/VideoMixerModule.js`, `js/shaders/video-mixer
 Modes 0–7 and Overlay work on each RGB channel separately. Color, Saturation and Luminance are the W3C Compositing and Blending spec's non-separable modes, with `Lum` weights (0.3, 0.59, 0.11). `SetLum` brings an out-of-range result back with `ClipColor`, which pulls it toward its own grey and so keeps its luminance, instead of clamping each channel separately. New modes are appended rather than inserted, because patches save the mode as its index. `op` is clamped to 0–1 before the mix. Alpha is always crossfaded by `mix`. When only one input is connected, it feeds both A and B.
 
 Mode used to default to Blend. A patch saved before the drop-down existed loads the default, so it now loads as Add. `burning_edges` was one, and its two VideoMixers now save Blend.
+
+## ScreenBlend Module
+
+The ScreenBlend module (`js/modules/ScreenBlendModule.js`, `js/shaders/screen-blend.js`) screens four neighbouring pictures onto `source` across its edges. Its inputs are `source`, `top`, `right`, `bottom` and `left`:
+- **Overlap:** each neighbour overlaps the source by its reach, unflipped, as adjacent projections overlap in edge blending. The top input's bottom strip lies over the source's top band, the bottom input's top strip over its bottom band, the left input's right strip over its left band, and the right input's left strip over its right band. Each strip is as wide as its band, so a neighbour's own edge lies where its weight reaches 0 and never shows.
+- **Falloff:** a neighbour's weight is 1 at its edge and eases to 0 at its reach (1 − smoothstep, flat at both ends). Reach is in units of the frame's short side, so all four bands are as thick in pixels at the same setting.
+- **Params:** Amount (0–1, default 0.3) is every side's reach. Top, Right, Bottom and Left (−1–1, default 0) add to it for their own side, and the sum is held to 0–1. Amount 0, or a side at −Amount, leaves that side out.
+- **Screen:** the weighted neighbours fold into one product, `1 − (1 − source) × Π(1 − w × side)`, so overlapping bands at the corners need nothing of their own. Alpha is screened the same way.
+
+An unconnected side contributes nothing, and with no source the output is the spill alone over transparent black. Every sampler is bound to some connected input, so an absent one is never left for p5's placeholder (see Set every sampler). Five texture reads and a few multiplies a pixel, in one pass.
+
+Checked in headless Chrome at 640×480 with a ramp on each input, so the value read is the coordinate sampled: at the default reach of 144 pixels, the top edge read the top input at v = 0.70, the bottom edge the bottom input at 0.30, the left edge the left input at u = 0.776 and the right edge the right input at 0.224, each within half a pixel of the strip's far end. Half the reach screens at half weight, an offset moves only its side, and Amount 0 passes the source through.
 
 ## ChromaKey Module
 
