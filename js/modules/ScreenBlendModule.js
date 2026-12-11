@@ -11,6 +11,12 @@ import { registerModule } from '../moduleRegistry.js';
 // is how far a neighbour reaches in, in units of the frame's short side; each
 // side's offset adds to that for its own side.
 const SIDES = ['top', 'right', 'bottom', 'left'];
+// Opposite sides solved together, by index into SIDES; the first's domain
+// is laid in reflected
+const PAIRS = [
+  { first: 0, second: 2, across: false },
+  { first: 3, second: 1, across: true },
+];
 // Jacobi steps a level, Inpainter's default Smooth
 const STEPS = 4;
 
@@ -35,8 +41,9 @@ export class ScreenBlendModule extends Module {
       left: { id: 'd4a0', value: 0, min: -1, max: 1, step: 0.01, label: 'Left' },
     };
     this.seedShader = glCanvas.createShader(vertSrc, screenBlendSeedFrag);
-    // One fill a side, so each keeps its working buffers at its own size
-    this.fills = SIDES.map(() => new LaplaceFill(this));
+    // One fill for top and bottom, one for left and right (see
+    // js/shaders/screen-blend.js), each keeping its own working buffers
+    this.fills = PAIRS.map(() => new LaplaceFill(this));
     this.createShader(screenBlendFrag);
     this.createOutputFBO();
   }
@@ -54,28 +61,41 @@ export class ScreenBlendModule extends Module {
     const mapA = [0, 0, 0, 0];
     const mapB = [0, 0, 0, 0];
     const gain = [0, 0, 0, 0];
-    const solved = SIDES.map((side, i) => {
-      const tex = sides[i];
-      if (!tex || reach[i] <= 0) return null;
-      // Top and bottom run down the frame, right and left across it
-      const across = side === 'right' || side === 'left';
+    const solved = PAIRS.map(({ first, second, across }, k) => {
       const N = across ? W : H;
-      // The band, B pixels deep, and as much of the neighbour beside it
-      const B = Math.min(Math.ceil(reach[i] * shortPx), N);
-      const L = 2 * B;
-      // Top and left put the neighbour's strip first along the axis
-      const stripFirst = side === 'top' || side === 'left';
-      const fill = this.fills[i].solve(across ? [L, H] : [W, L], STEPS, this.seedShader, (s) => {
-        s.setUniform('tex0', tex);
+      // Each side's band, B pixels deep, or 0 when it's left out
+      const depth = (i) => (sides[i] && reach[i] > 0 ? Math.min(Math.ceil(reach[i] * shortPx), N) : 0);
+      const B1 = depth(first);
+      const B2 = depth(second);
+      if (!B1 && !B2) return null;
+      // Each side's band and strip fill a segment of L pixels, a power of
+      // two at least twice the deeper band, so the strips meet at L. No
+      // texel of the pyramid straddles them until a segment is one texel,
+      // and by then both are known: neither side's fill reaches the other's.
+      const L = 2 ** Math.ceil(Math.log2(2 * Math.max(B1, B2)));
+      const S1 = B1 ? L - B1 : 0;
+      const S2 = B2 ? L - B2 : 0;
+      const D = B1 + S1 + S2 + B2;
+      const fill = this.fills[k].solve(across ? [D, H] : [W, D], STEPS, this.seedShader, (s) => {
+        // Every sampler is set, so a side left out binds its partner's input
+        s.setUniform('tex0', sides[B1 ? first : second]);
+        s.setUniform('tex1', sides[B2 ? second : first]);
         s.setUniform('uAxis', across ? 1 : 0);
-        s.setUniform('uKnown', stripFirst ? [0, B / L] : [B / L, 1]);
-        // The strip is the neighbour's last B pixels, or its first B
-        s.setUniform('uMap', stripFirst ? [(N - B) / N, L / N] : [-B / N, L / N]);
+        s.setUniform('uLayout', [B1, B2, D, N]);
+        s.setUniform('uStrips', [S1, S2]);
       });
-      // Where the output's coordinate on this axis falls in the domain
-      mapA[i] = stripFirst ? B / L : (B - N) / L;
-      mapB[i] = N / L;
-      gain[i] = 1;
+      // Where the output's coordinate c on this axis falls in the buffer:
+      // the first band runs back from B1, the second back from its end
+      if (B1) {
+        mapA[first] = B1 / D;
+        mapB[first] = -N / D;
+        gain[first] = 1;
+      }
+      if (B2) {
+        mapA[second] = (B1 + S1 + S2 + N) / D;
+        mapB[second] = -N / D;
+        gain[second] = 1;
+      }
       return fill;
     });
 
@@ -84,10 +104,8 @@ export class ScreenBlendModule extends Module {
     glCanvas.shader(this.shader);
     // Every sampler gets a texture; an absent input's gain or hasSource is 0
     this.shader.setUniform('tSource', source || any);
-    this.shader.setUniform('tTop', solved[0] || any);
-    this.shader.setUniform('tRight', solved[1] || any);
-    this.shader.setUniform('tBottom', solved[2] || any);
-    this.shader.setUniform('tLeft', solved[3] || any);
+    this.shader.setUniform('tVert', solved[0] || any);
+    this.shader.setUniform('tHoriz', solved[1] || any);
     this.shader.setUniform('hasSource', source ? 1 : 0);
     this.shader.setUniform('reach', reach);
     this.shader.setUniform('gain', gain);

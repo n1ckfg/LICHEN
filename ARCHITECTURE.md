@@ -1211,15 +1211,22 @@ Mode used to default to Blend. A patch saved before the drop-down existed loads 
 
 ## ScreenBlend Module
 
-The ScreenBlend module (`js/modules/ScreenBlendModule.js`, `js/shaders/screen-blend.js`) screens four neighbouring pictures onto `source` across its edges. Its inputs are `source`, `top`, `right`, `bottom` and `left`:
-- **Overlap:** each neighbour overlaps the source by its reach, unflipped, as adjacent projections overlap in edge blending. The top input's bottom strip lies over the source's top band, the bottom input's top strip over its bottom band, the left input's right strip over its left band, and the right input's left strip over its right band. Each strip is as wide as its band, so a neighbour's own edge lies where its weight reaches 0 and never shows.
+The ScreenBlend module (`js/modules/ScreenBlendModule.js`, `js/shaders/screen-blend.js`) screens four neighbouring pictures onto `source` across its edges. Its inputs are `source`, `top`, `right`, `bottom` and `left`. Each neighbour's picture isn't copied in: Inpainter's fill (see Inpainter Module) paints it onward over the source from the edge it shares with it, the top input's bottom edge down from the top, the bottom input's top edge up from the bottom, the left input's right edge in from the left, and the right input's left edge in from the right:
+- **The fill:** a side's domain is a strip of the neighbour beside a hole, the band it lays over the source. The fill is the membrane interpolant, so the neighbour's edge carries into the band and softens with distance: detail dies out within about its own width of the edge, and broad colour carries on. The band's far edge is free, as the frame's edges are in Inpainter. It is solved every frame with Inpainter's shaders and Smooth 4, its default.
 - **Falloff:** a neighbour's weight is 1 at its edge and eases to 0 at its reach (1 − smoothstep, flat at both ends). Reach is in units of the frame's short side, so all four bands are as thick in pixels at the same setting.
-- **Params:** Amount (0–1, default 0.3) is every side's reach. Top, Right, Bottom and Left (−1–1, default 0) add to it for their own side, and the sum is held to 0–1. Amount 0, or a side at −Amount, leaves that side out.
-- **Screen:** the weighted neighbours fold into one product, `1 − (1 − source) × Π(1 − w × side)`, so overlapping bands at the corners need nothing of their own. Alpha is screened the same way.
+- **Params:** Amount (0–1, default 0.3) is every side's reach. Top, Right, Bottom and Left (−1–1, default 0) add to it for their own side, and the sum is held to 0–1. Amount 0, or a side at −Amount, leaves that side out and skips its solve.
+- **Screen:** the weighted fills fold into one product, `1 − (1 − source) × Π(1 − w × fill)`, so overlapping bands at the corners need nothing of their own. The fills are opaque, so alpha is screened with each side's weight.
 
-An unconnected side contributes nothing, and with no source the output is the spill alone over transparent black. Every sampler is bound to some connected input, so an absent one is never left for p5's placeholder (see Set every sampler). Five texture reads and a few multiplies a pixel, in one pass.
+An unconnected side contributes nothing, and with no source the output is the fills alone over transparent black. Every sampler is bound to some connected input (see Set every sampler).
 
-Checked in headless Chrome at 640×480 with a ramp on each input, so the value read is the coordinate sampled: at the default reach of 144 pixels, the top edge read the top input at v = 0.70, the bottom edge the bottom input at 0.30, the left edge the left input at u = 0.776 and the right edge the right input at 0.224, each within half a pixel of the strip's far end. Half the reach screens at half weight, an offset moves only its side, and Amount 0 passes the source through.
+**Two solves, not four.** The solver's time goes to its passes, about 35 µs each whatever their size, not to its pixels. So opposite sides share one buffer. Top and bottom lie down one, the top's domain reflected, as `[top band | top strip | bottom strip | bottom band]`, and left and right lie across another. Known pixels are fixed, so the two bands meet only across the strips and don't reach each other in the exact solution, and each band's far edge is the buffer's edge. The pyramid only approximates that, and its 2 × 2 pull can blend the two strips into a texel next to a band. So each side's band and strip fill a segment of L pixels, a power of two at least twice the deeper band, and the strips meet at L. No texel straddles them until a segment is one texel, and by then both are known. With deeper strips but no alignment, a band picked up about 3% of its partner's colour at some reaches.
+
+**Cost.** 133 passes at the default frame (145 at density 2), against 253 for a solve a side. In headless Chrome on an M2 Max it took 4.3 ms a frame at density 1 and 4.9 ms at density 2 with Amount 0.3, and 4.8 and 6.1 ms at Amount 1. Inpainter took 2.2 and 2.4 ms in the same runs, and four solves 8.9 and 10.0 ms.
+
+Checked in headless Chrome at 640×480, at pixel density 1 and 2:
+- **No leak:** each pair was given different constants on one channel: top 0.8 and bottom 0 or 1 in red, left 0.8 and right 0 or 1 in green. At every reach tried, Amount 0.05–1, uneven ones included, every pixel was within 0.55 levels of `1 − (1 − w × a)(1 − w × b)`, which a constant fill gives exactly.
+- **Accuracy:** against an exact sparse solve (SciPy) of the top band, fed by Protozoa, the fill's mean error was 5.3 levels at Amount 0.3 and 3.3 at 0.6 (four separate solves: 2.6 and 7.2). The mean error is about what Inpainter's own fill shows at Smooth 4.
+- **Edges:** with only a source connected, or at Amount 0, the output matches the source on every value. A missing source, a single side, two sides turned off by their offsets, and a resize to 1280×720 all ran without error.
 
 ## ChromaKey Module
 
@@ -1274,6 +1281,8 @@ The Inpainter module (`js/modules/InpainterModule.js`, `js/shaders/inpainter.js`
 - **Push:** from the top down, each level is its known colour over the solved level above, read bilinearly, then Smooth (0–32, default 4) Jacobi steps of Laplace's equation, which keep each texel's known share fixed.
 
 **The output** is the input over the fill, `rgb + (1 − alpha) × fill`, and is opaque. A known pixel's fill is its own colour, so it comes back unchanged, and a soft edge with alpha below Threshold fades into the fill. View (Inpainted, the default, or Mask) shows the mask instead: white where known and black where filled. With no input the output keeps its last frame. An input with nothing known fills black.
+
+**Shared.** The pyramid solve lives in `LaplaceFill` (`js/modules/inpainter/LaplaceFill.js`), which takes a seed shader and the size of the domain, so ScreenBlend solves with it too (see ScreenBlend Module). Moving it there left Inpainter's output the same as before on every value, at Smooth 0, 4 and 16, in both views, at pixel density 1 and 2.
 
 **Cost.** Every level takes Smooth + 2 passes, about 11 levels at the default frame, and at this size the draws, not the pixels, take the time. In headless Chrome on an M2 Max, a frame took 2.1 ms at Smooth 4 and 3.5 ms at Smooth 8, nearly the same at density 1 and 2.
 
