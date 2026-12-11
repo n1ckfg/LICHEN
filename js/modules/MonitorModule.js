@@ -150,21 +150,26 @@ export class MonitorModule extends Module {
 
     extWin.document.title = 'LICHEN Monitor';
     extWin.document.body.style.cssText = 'margin:0;padding:0;background:#000;overflow:hidden;';
+    // The canvas sits in a stage, which is what goes fullscreen. (Chrome
+    // refuses the page's root element here, but not an element in it.)
+    const stage = extWin.document.createElement('div');
+    stage.style.cssText = 'width:100vw;height:100vh;background:#000;';
+    extWin.document.body.appendChild(stage);
+    this._extStage = stage;
+    this._extCanvas = this._newExtCanvas(extWin);
 
-    const canvas = extWin.document.createElement('canvas');
-    // Use params for recording resolution
-    canvas.width = this.params.width.value;
-    canvas.height = this.params.height.value;
-    canvas.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;';
-    extWin.document.body.appendChild(canvas);
-    this._extCanvas = canvas;
-
-    // Go fullscreen on the target screen
-    canvas.requestFullscreen({ screen: targetScreen }).catch(() => {});
+    // This first request is refused, since the click that opened the window
+    // was in the main one, so the window's own first click or key asks again
+    const goFullscreen = () => {
+      if (!extWin.document.fullscreenElement) stage.requestFullscreen({ screen: targetScreen }).catch(() => {});
+    };
+    goFullscreen();
+    extWin.addEventListener('pointerdown', goFullscreen);
 
     // Close on ESC (closeExtWindow handles stopping recording)
     extWin.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.closeExtWindow();
+      else goFullscreen();
     });
 
     // Detect if user closes the popup
@@ -174,7 +179,18 @@ export class MonitorModule extends Module {
       }
       this._extWindow = null;
       this._extCanvas = null;
+      this._extStage = null;
     });
+  }
+
+  // A canvas for the second-screen window, at the recording's Width x Height
+  _newExtCanvas(extWin) {
+    const canvas = extWin.document.createElement('canvas');
+    canvas.width = this.params.width.value;
+    canvas.height = this.params.height.value;
+    canvas.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;';
+    this._extStage.appendChild(canvas);
+    return canvas;
   }
 
   // srcCanvas holds the picture at full size (NodeGraphUI._fullSize)
@@ -234,6 +250,7 @@ export class MonitorModule extends Module {
     }
     this._extWindow = null;
     this._extCanvas = null;
+    this._extStage = null;
   }
 
   hasExtWindow() {

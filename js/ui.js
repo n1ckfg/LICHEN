@@ -353,6 +353,9 @@ export class NodeGraphUI {
     this.panStartPanY = 0;
     this.selectedNodes = new Set();
     this.fullscreenMonitor = null;
+    this._drivenWindows = new WeakSet(); // second-screen windows drawing frames (_keepDrawingFrom)
+    this._drawingForPopOut = false;      // this draw() is one a pop-out asked for
+    this._loopDrawTime = 0;               // performance.now() of the last draw() p5's own loop ran
     this._blitShader = null;
     this._previewShader = null;
     this._previewSlots = new Map(); // module -> its tile this frame, or null when off screen
@@ -404,6 +407,34 @@ export class NodeGraphUI {
   _infoName(mod) {
     if (mod.historicalInfo) return mod.historicalInfo;
     return this._historicalInfo.has(mod.type) ? mod.type : null;
+  }
+
+  // Keep frames coming while a Monitor's second-screen window is open. Every
+  // frame, the pop-outs' included, is drawn from the main page's animation
+  // frames, and Chrome pauses those while the page can't be seen: with a
+  // pop-out fullscreen on each display, nothing showed the main window, and
+  // both pop-outs froze. So each pop-out runs animation frames of its own,
+  // and draws the frame itself while the main page is hidden, or its own
+  // loop has drawn nothing for a second, until that loop draws again. Two
+  // pop-outs ticking together draw one frame: a tick right after a draw passes.
+  _keepDrawingFrom(win) {
+    if (this._drivenWindows.has(win)) return;
+    this._drivenWindows.add(win);
+    const tick = () => {
+      if (win.closed) return;
+      const now = performance.now();
+      const paused = document.visibilityState === 'hidden' || now - this._loopDrawTime > 1000;
+      if (paused && now - this._drawTime > 12) {
+        this._drawingForPopOut = true;
+        try {
+          this.p.redraw();
+        } finally {
+          this._drawingForPopOut = false;
+        }
+      }
+      win.requestAnimationFrame(tick);
+    };
+    win.requestAnimationFrame(tick);
   }
 
   // Render a Framebuffer onto the P2D main canvas from a copy of it at full
@@ -1542,6 +1573,7 @@ export class NodeGraphUI {
     const graph = this.pipeline.graph;
     this._prevDrawTime = this._drawTime;
     this._drawTime = performance.now();
+    if (!this._drawingForPopOut) this._loopDrawTime = this._drawTime;
 
     // Show/hide sidebar based on fullscreen state
     this._paletteEl.style.display = this.fullscreenMonitor !== null ? 'none' : '';
@@ -2074,6 +2106,7 @@ export class NodeGraphUI {
         this._drawPreview(mod, preview);
         // The second-screen window and the recording copy the picture whole, so they need it at full size
         const ext = mod.hasExtWindow && mod.hasExtWindow();
+        if (ext) this._keepDrawingFrom(mod._extWindow);
         const rec = mod._recordingCanvas && mod.isRecording && mod.isRecording();
         const full = (ext || rec) ? this._fullSize(mod.displayTexture) : null;
         // Blit to external second-screen window if open

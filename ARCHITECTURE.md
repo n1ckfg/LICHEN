@@ -113,6 +113,16 @@ A node shows its output (a Monitor its input) in a preview on the 2D canvas. The
 
 `_drawFBO()` draws the copy on screen. A preview tile that won't fit on glCanvas is drawn that way too, which can't happen at the UI's zoom limits. Fullscreen and the second-screen window letterbox every picture to the frame's shape (see Frame Size), and the recording still stretches it to the Monitor's Width and Height. Monitor's Screenshot button, under Record, stretches it the same way and saves it as a PNG (`MonitorModule.saveScreenshot()`). It copies when clicked, outside `draw()`: glCanvas keeps no picture between frames, but a copy made in the same task as the drawing reads it.
 
+**The second-screen window.** Double-clicking a Monitor, or its Fullscreen or Record button, opens a window on another screen when Chrome's window management permission allows (`MonitorModule.trySecondScreenFullscreen()`). The main page's `draw()` copies the picture into each window's canvas every frame:
+- **Fullscreen:** the window asks to go fullscreen when it opens, but Chrome refuses, because the click that opened it was in the main window, not in the new one. Its own first click or key (other than Escape, which closes it) asks again. What goes fullscreen is a stage `div` holding the canvas, since Chrome refuses the window's root element (`TypeError: not granted`).
+- **Frames while the main window can't be seen:** every frame comes from p5's loop, which runs on the main page's animation frames. Chrome pauses those while the page can't be seen. With a pop-out fullscreen on each of two displays, nothing showed the main window, and both pop-outs froze. A user's log of that showed the pop-outs still presenting at 60 fps and visible, with LICHEN's draws into them at 0 until one left fullscreen. So `NodeGraphUI._keepDrawingFrom()` gives each open pop-out animation frames of its own. A pop-out calls `p.redraw()` itself while the main page is hidden, or while p5's own loop has drawn nothing for a second, until that loop draws again. A tick within 12 ms of the last draw passes, so two pop-outs draw one frame between them.
+
+Automation never marks the main window hidden, so the freeze itself was only seen on the user's machine. Checked in Chrome on a Mac with two pop-outs open, standing in for the pause with `noLoop()`:
+- **Running:** the main loop ran at 60 fps with no extra frames, and a patch held to 5 fps stayed at 5.
+- **Paused and hidden:** the pop-outs kept the patch at 60 fps.
+- **Paused but still visible:** they took over after the one-second wait.
+- **Other behaviour:** a click or key in the front pop-out took it fullscreen, a recording from a pop-out saved, and Escape still closed it.
+
 Checked in headless Chrome on an M2 Max, at pixel density 1 and 2:
 - **Pictures that fit:** a fullscreen Monitor, its recording from fullscreen and from the node view, and its second-screen copy all match commit 4970850 on every pixel.
 - **Bigger ones:** the copy matches Restore's framebuffer on every pixel at 1440×1080, 1920×1440, 2560×1440, 1281×961 and 3840×2160. So does a recording at the same Width and Height, from fullscreen and from the node view, and a fullscreen window of 1440×1080 device pixels. Copied through glCanvas, as before, that window differed from the framebuffer on 35% of values at density 1, by up to 26 levels.
