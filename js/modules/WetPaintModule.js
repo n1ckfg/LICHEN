@@ -236,16 +236,18 @@ export class WetPaintModule extends Module {
     this.mouseStroke = null;
   }
 
+  // A wheel step or a key is a whole edit, so the seed follows at once
   handleWheel(delta) {
     this.setParam('size', this.params.size.value + (delta > 0 ? -1 : 1));
+    this.paramEdited('size');
   }
 
   handleKey(key, keyCode, p) {
     const mod = p && (p.keyIsDown(p.CONTROL) || p.keyIsDown(91) || p.keyIsDown(93));
     const k = key.length === 1 ? key.toLowerCase() : key;
-    if (k >= '1' && k <= String(INKS.length)) this._setInk(parseInt(k) - 1);
-    else if (k === '[') this.setParam('size', Math.round(this.params.size.value / 1.2));
-    else if (k === ']') this.setParam('size', Math.round(this.params.size.value * 1.2));
+    if (k >= '1' && k <= String(INKS.length)) { this._setInk(parseInt(k) - 1); this.paramEdited('r'); }
+    else if (k === '[') { this.setParam('size', Math.round(this.params.size.value / 1.2)); this.paramEdited('size'); }
+    else if (k === ']') { this.setParam('size', Math.round(this.params.size.value * 1.2)); this.paramEdited('size'); }
     else if (k === 'f') this.setParam('vortex', this.params.vortex.value > 0 ? 0 : 1);
     else if (k === 'a') {
       const on = this.params.auto.value < 0.5;

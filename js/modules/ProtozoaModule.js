@@ -55,22 +55,12 @@ function mulberry32(a) {
   };
 }
 
-// FNV-1a over the seed's characters. A seed is one 4-digit slice per param,
-// far longer than parseInt can hold, and every digit should move the layout.
-function hashSeed(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
-
-// Where everything sits, drawn from the node's seed. A null seed (a patch
-// saved before seeds existed) gets the fixed layout every node used to have:
+// Where everything sits, drawn from a 32-bit key: the seed's two slices past
+// the params' own (see _layoutKey). Key 0, or no seed at all (a patch saved
+// before seeds existed), gets the fixed layout every node used to have:
 // golden-angle drifters, snakes 0 and 1, and no noise offsets.
-function protozoaLayout(seed) {
-  if (!seed) {
+function protozoaLayout(key) {
+  if (!key) {
     return {
       drifterPhases: Array.from({ length: AMBIENT }, (_, i) => i * 2.399963),
       snakes: [0.0, 1.0],
@@ -81,7 +71,7 @@ function protozoaLayout(seed) {
       fly: [0, 0, 0, 0],
     };
   }
-  const rand = mulberry32(hashSeed(seed));
+  const rand = mulberry32(key);
   const span = (lo, hi) => lo + rand() * (hi - lo);
   const TAU = Math.PI * 2;
   // A drifter's path reads its phase at x1, x3.1, x1.7, x2.3 and x5, so a
@@ -208,11 +198,27 @@ export class ProtozoaModule extends Module {
     this.lastTime = performance.now() / 1000;
   }
 
+  // The layout lives in two slices of its own past the params', so an edit
+  // that rewrites a param's slice (Module.reseedFromParams) leaves the swamp
+  // where it is
+  extraSeedSlices() {
+    return 2;
+  }
+
+  _layoutKey() {
+    const hi = this.extraSeedSlice(0), lo = this.extraSeedSlice(1);
+    return hi === null ? null : parseInt(hi + lo, 16) >>> 0;
+  }
+
   // Lay the swamp out from this.seed. process() calls this whenever the seed
-  // has changed: the Seed button, a typed seed, a patch load or a duplicate.
+  // has changed: the Seed button, a typed seed, a knob edit, a patch load or
+  // a duplicate. A knob edit keeps the layout's slices, so it changes nothing.
   _applyLayout() {
     this.layoutSeed = this.seed;
-    const L = protozoaLayout(this.seed);
+    const key = this._layoutKey();
+    if (this.layout && key === this.layoutKey) return;
+    this.layoutKey = key;
+    const L = protozoaLayout(key);
     this.layout = L;
     for (let i = 0; i < this.drifters.length; i++) this.drifters[i].seed = L.drifterPhases[i];
     this.snakeUniform = [L.snakes[0], L.snakes[1], L.snakes3D[0], L.snakes3D[1]];

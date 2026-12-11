@@ -53,7 +53,7 @@ export class InkMarkersPanel {
       const group = el('div', 'display: flex; flex-wrap: wrap; gap: 6px;');
       const buttons = this.mod.params[param].valueLabels.map((label, i) => {
         const b = el('button', BUTTON_CSS, label, 'retro-button');
-        b.onclick = () => this.mod.setParam(param, i);
+        b.onclick = () => { this.mod.setParam(param, i); this.mod.paramEdited(param); };
         group.appendChild(b);
         return b;
       });
@@ -70,6 +70,8 @@ export class InkMarkersPanel {
       input.type = 'range';
       input.min = p.min; input.max = p.max; input.step = p.step;
       input.oninput = () => this.mod.setParam(param, parseFloat(input.value));
+      // change fires on release, which is when the seed catches up
+      input.onchange = () => this.mod.paramEdited(param);
       const out = el('span', "width: 34px; text-align: right; color: #888; font-family: 'Lucida Console', Monaco, 'Courier New', monospace;");
       row.appendChild(input);
       row.appendChild(out);

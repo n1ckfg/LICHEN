@@ -339,6 +339,11 @@ export class NodeGraphUI {
     this.pendingCable = null;     // click-to-connect: cable follows mouse after click-release on outlet
     this._pendingTarget = null;   // input port being clicked while pendingCable is active
     this.draggingKnob = null;
+    // Any release ends a knob's edit: mouse, touch or pen, and also over a DOM
+    // overlay, which keeps the mouseup from p5 (see _endKnobEdit)
+    for (const type of ['pointerup', 'pointercancel']) {
+      window.addEventListener(type, () => this._endKnobEdit(), true);
+    }
     this._fullscreenExitTime = 0; // prevents double-click from immediately re-entering fullscreen
     this.isPanning = false;
     this.panStartX = 0;
@@ -1050,6 +1055,7 @@ export class NodeGraphUI {
       const val = parseFloat(input.value);
       if (Number.isFinite(val)) {
         mod.setParam(paramName, val, false);
+        mod.paramEdited(paramName);
       }
       this._closeParamInput();
     };
@@ -1098,6 +1104,7 @@ export class NodeGraphUI {
     };
     const choose = (i) => {
       mod.setParam(paramName, i);
+      mod.paramEdited(paramName);
       this._closeDropdownMenu();
     };
 
@@ -2669,6 +2676,9 @@ export class NodeGraphUI {
   }
 
   mouseReleased(mx, my) {
+    // A knob let go ends its edit, which may rewrite the node's seed
+    this._endKnobEdit();
+
     // Conway: handle mouse release in fullscreen
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
@@ -2828,6 +2838,17 @@ export class NodeGraphUI {
     this.draggingNode = null;
     this.dragActive = false;
     this.draggingKnob = null;
+  }
+
+  // Tell the module a knob drag changed its param (Module.paramEdited). Clears
+  // the drag, so a second release can't report it twice.
+  _endKnobEdit() {
+    const dk = this.draggingKnob;
+    if (!dk) return;
+    this.draggingKnob = null;
+    const mod = this.pipeline.graph.nodes.get(dk.nodeId);
+    const param = mod && mod.params[dk.paramName];
+    if (param && param.value !== dk.startValue) mod.paramEdited(dk.paramName);
   }
 
   mouseWheel(delta) {

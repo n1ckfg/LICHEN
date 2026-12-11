@@ -9,6 +9,22 @@ function seedCandidates(param) {
   return Array.from({ length: n }, (_, i) => parseFloat((lo + i * param.step).toPrecision(12)));
 }
 
+// Index of the candidate nearest value
+function nearestIndex(candidates, value) {
+  let best = 0;
+  for (let i = 1; i < candidates.length; i++) {
+    if (Math.abs(candidates[i] - value) < Math.abs(candidates[best] - value)) best = i;
+  }
+  return best;
+}
+
+// A random 4-digit hex slice that resolves to index out of n candidates
+function randomSlice(index, n) {
+  const ways = Math.floor((0xffff - index) / n) + 1;
+  const r = crypto.getRandomValues(new Uint32Array(1))[0] % ways;
+  return (index + r * n).toString(16).padStart(4, '0');
+}
+
 export class Module {
   constructor(type, glCanvas, id) {
     this.type = type;
@@ -129,23 +145,80 @@ export class Module {
     return this.params[name] ? this.params[name].value : 0;
   }
 
-  // Seeded randomization (StringSeed, js/stringseed.js). Every param with a
-  // `random` key is one axis, in declaration order, so axis i always reads
-  // slice i of the seed. Omit `seed` to draw a fresh one sized to the axes.
-  randomize(seed) {
+  // The seed's axes: every param with a `random` key, in declaration order,
+  // so axis i always reads slice i of the seed
+  _seedTable() {
     const ss = new StringSeed();
     for (const [name, param] of Object.entries(this.params)) {
       if (param.random) ss.addAxis(name, seedCandidates(param));
     }
+    return ss;
+  }
+
+  // Slices a seed carries past the params' own, for a module that draws more
+  // than params from it (Protozoa lays out its scene from two). A fresh seed
+  // is sized for them, and reseedFromParams() keeps them.
+  extraSeedSlices() {
+    return 0;
+  }
+
+  // Slice k of those extra slices, wrapping as any slice does in a short seed,
+  // or null when there is no seed
+  extraSeedSlice(k) {
+    const clean = (this.seed ?? '').replace(/[^0-9a-fA-F]/g, '');
+    if (!clean) return null;
+    return StringSeed.getSlice(clean, this._seedTable().axes.length + k);
+  }
+
+  // Seeded randomization (StringSeed, js/stringseed.js). Omit `seed` to draw a
+  // fresh one sized to the axes and extraSeedSlices().
+  randomize(seed) {
+    const ss = this._seedTable();
     if (ss.axes.length === 0) return [];
     // Keep the values the first draw replaces. In a module that draws in its
     // constructor these are the declared ones, which ConnectionGraph.fromJSON
     // puts back for a param added since the patch was saved.
     this.declared ??= Object.fromEntries(Object.entries(this.params).map(([k, p]) => [k, p.value]));
-    this.seed = seed ?? StringSeed.generateSeed(ss.requiredSeedBytes());
+    this.seed = seed ?? StringSeed.generateSeed(ss.requiredSeedBytes() + this.extraSeedSlices() * 2);
     const results = ss.resolve(this.seed);
     for (const r of results) this.setParam(r.axis, r.choice);
     return results;
+  }
+
+  // The UI calls this when an edit of a param ends: a knob let go, a typed
+  // number entered, a drop-down or toolbar choice made, a slider released.
+  // On a module with a Seed button, a seeded param's edit rewrites the seed to
+  // match the params (reseedFromParams), so the button shows the patch as it is.
+  paramEdited(name) {
+    if (this.params.reseed?.widget !== 'trigger' || !this.params[name]?.random) return;
+    this.reseedFromParams();
+  }
+
+  // Rewrite this.seed so that it resolves to the params as they are now. Each
+  // slice that already resolves to its param's value is kept, so an edit
+  // changes only its own slice; the rest, and the extra slices, stay. A short
+  // seed is first written out in full, so slices it shared by wrapping come
+  // apart. A changed slice gets a fresh random value of the right residue.
+  // A value no slice gives (off the step grid, or outside a narrower `random`
+  // range) takes the nearest one that does, so the seed then resolves near the
+  // knob rather than on it. With no seed yet, every param slice is drawn and
+  // the extra slices are 0000, which a module can read as "unseeded".
+  reseedFromParams() {
+    const ss = this._seedTable();
+    if (ss.axes.length === 0) return;
+    const clean = (this.seed ?? '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+    const total = ss.axes.length + this.extraSeedSlices();
+    const slices = [];
+    for (let i = 0; i < total; i++) {
+      slices.push(clean ? StringSeed.getSlice(clean, i) : (i < ss.axes.length ? null : '0000'));
+    }
+    ss.axes.forEach((axis, i) => {
+      const n = axis.candidates.length;
+      const want = Math.min(nearestIndex(axis.candidates, this.params[axis.name].value), 0xffff);
+      if (slices[i] === null || parseInt(slices[i], 16) % n !== want) slices[i] = randomSlice(want, n);
+    });
+    // Anything past the slices, in a seed longer than it needs, stays too
+    this.seed = slices.join('') + clean.slice(total * 4);
   }
 
   // A trigger param (widget: 'trigger') fires on a click of its button, or when

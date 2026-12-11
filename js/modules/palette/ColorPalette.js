@@ -103,6 +103,8 @@ export class ColorPalette {
     this._wheel.onpointermove = (e) => {
       if (e.buttons & 1) this._pickWheel(e);
     };
+    // Captured, so the release comes here wherever it lands
+    this._wheel.onpointerup = () => this._edited();
     this._value = el('input', 'width: 100%;', undefined, 'retro-range');
     this._value.type = 'range';
     this._value.min = 0; this._value.max = 1; this._value.step = 0.001;
@@ -111,6 +113,7 @@ export class ColorPalette {
       this._hsv.v = parseFloat(this._value.value);
       this._applyHsv();
     };
+    this._value.onchange = () => this._edited();
     this._wheelBox.appendChild(this._wheel);
     this._wheelBox.appendChild(this._value);
     container.appendChild(this._wheelBox);
@@ -118,7 +121,7 @@ export class ColorPalette {
     const swatches = el('div', 'display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;');
     this._swatches = PALETTE.map((hex) => {
       const sw = el('div', `aspect-ratio: 1; cursor: pointer; box-sizing: border-box; border: 2px solid; border-color: ${SWATCH_OFF}; background: ${hex};`);
-      sw.onclick = () => this._setRgb(hexToRgb(hex));
+      sw.onclick = () => { this._setRgb(hexToRgb(hex)); this._edited(); };
       swatches.appendChild(sw);
       return sw;
     });
@@ -160,6 +163,11 @@ export class ColorPalette {
     this.mod.setParam('r', Math.round(rgb[0]));
     this.mod.setParam('g', Math.round(rgb[1]));
     this.mod.setParam('b', Math.round(rgb[2]));
+  }
+
+  // An edit of the colour has ended (Module.paramEdited, for the seed)
+  _edited() {
+    this.mod.paramEdited('r');
   }
 
   _wheelOpen() {

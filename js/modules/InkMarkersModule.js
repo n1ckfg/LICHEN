@@ -201,15 +201,17 @@ export class InkMarkersModule extends Module {
     }
   }
 
+  // A wheel step or a key is a whole edit, so the seed follows at once
   handleWheel(delta) {
     this.setParam('size', this.params.size.value + (delta > 0 ? -1 : 1));
+    this.paramEdited('size');
   }
 
   handleKey(key, keyCode, p) {
     const mod = p && (p.keyIsDown(p.CONTROL) || p.keyIsDown(91) || p.keyIsDown(93));
-    if (key >= '1' && key <= '4') this.setParam('tip', parseInt(key) - 1);
-    else if (key === '[') this.setParam('size', this.params.size.value - 2);
-    else if (key === ']') this.setParam('size', this.params.size.value + 2);
+    if (key >= '1' && key <= '4') { this.setParam('tip', parseInt(key) - 1); this.paramEdited('tip'); }
+    else if (key === '[') { this.setParam('size', this.params.size.value - 2); this.paramEdited('size'); }
+    else if (key === ']') { this.setParam('size', this.params.size.value + 2); this.paramEdited('size'); }
     else if ((key === 's' || key === 'S') && mod) this.saveImage();
     else if ((key === 'c' || key === 'C') && !mod) this.clear();
   }

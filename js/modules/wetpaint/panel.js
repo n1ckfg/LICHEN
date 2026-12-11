@@ -63,7 +63,7 @@ export class WetPaintPanel {
       return { section: s, buttons };
     };
     const paramChoices = (title, param) =>
-      choices(title, this.mod.params[param].valueLabels, (i) => this.mod.setParam(param, i));
+      choices(title, this.mod.params[param].valueLabels, (i) => { this.mod.setParam(param, i); this.mod.paramEdited(param); });
 
     const slider = (title, param, digits = 2) => {
       const s = section(title);
@@ -73,6 +73,8 @@ export class WetPaintPanel {
       input.type = 'range';
       input.min = p.min; input.max = p.max; input.step = p.step;
       input.oninput = () => this.mod.setParam(param, parseFloat(input.value));
+      // change fires on release, which is when the seed catches up
+      input.onchange = () => this.mod.paramEdited(param);
       const out = el('span', `width: 34px; text-align: right; color: #888; font-family: ${MONO};`);
       row.appendChild(input);
       row.appendChild(out);
