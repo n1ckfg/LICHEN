@@ -9,6 +9,11 @@ const SUBTRACT = 1;     // the inside is transparent; 0, Add, keeps the inside
 
 const HIT = 7;          // screen pixels: how near a press must be to a point or handle
 const DRAG = 3;         // screen pixels a press moves before it is a drag
+// A press on empty space let go this soon, this near, is a click all the
+// same: clicking fast from spot to spot, the hand is still moving as it
+// presses, and the press would otherwise be a box selecting nothing
+const QUICK_MS = 250;
+const QUICK_PX = 20;
 const FLATTEN_PX = 4;   // frame pixels of a curve's control polygon per segment
 const VIEW_DIM = 0.3;   // the fullscreen view's brightness where the mask takes the picture away
 const SNAP = Math.PI / 12;  // Shift-rotate steps, 15°
@@ -378,7 +383,7 @@ export class MaskEditor extends Module {
       ctrl: Boolean(event && (event.ctrlKey || event.metaKey)),
       alt: Boolean(event && event.altKey),
     };
-    const d = this.drag = { sx: mx, sy: my, view, mods, moved: false, kind: 'empty' };
+    const d = this.drag = { sx: mx, sy: my, view, mods, moved: false, kind: 'empty', t: performance.now() };
 
     // The transform box's grips come first, then the handles, then the points
     const grip = this._hitXform(view, mx, my);
@@ -528,7 +533,8 @@ export class MaskEditor extends Module {
     this.box = null;
     if (!d) return;
     if (d.kind === 'empty') {
-      if (box) this._boxSelect(d, box);
+      const quick = box && performance.now() - d.t < QUICK_MS && Math.hypot(box.x1 - d.sx, box.y1 - d.sy) < QUICK_PX;
+      if (box && !quick) this._boxSelect(d, box);
       else if (!d.mods.shift && !d.mods.ctrl) this._addPoint(d);
     } else if (d.kind === 'move' && !d.moved && !d.mods.shift) {
       // A click on a point of a selection selects it alone
