@@ -1,9 +1,9 @@
-// The Mask module's passes (see Mask Module in ARCHITECTURE.md). Every pass
+// The Mapping module's mask passes (see Mapping Module in ARCHITECTURE.md). Every pass
 // addresses its target through vTexCoord, which runs top-down inside a
 // framebuffer, so the masks' points are in frame pixels with y down.
 
 // The most points of one mask, one uniform vector each. A mask with more is
-// flattened coarser to fit (MaskModule._flatten). This stays under the 224
+// flattened coarser to fit (MaskEditor._flatten). This stays under the 224
 // vectors WebGL promises a fragment shader, with room for the rest.
 export const MASK_MAX_POINTS = 192;
 

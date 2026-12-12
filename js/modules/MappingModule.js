@@ -1,9 +1,9 @@
-import { MaskModule, MASK_HIT, MASK_DRAG, MASK_OUTLINE } from './MaskModule.js';
+import { MaskEditor, MASK_HIT, MASK_DRAG, MASK_OUTLINE, cubic } from './mapping/MaskEditor.js';
 import { vertSrc } from '../shaders/vert.js';
-import { MASK_MAX_POINTS } from '../shaders/mask.js';
+import { MASK_MAX_POINTS } from '../shaders/mapping-mask.js';
 import {
   mapInitFrag, mapSmoothFrag, mapMissFrag, mapSolveFrag, mapMoveFrag, mapWarpVert, mapWarpFrag, MAP_GRID, MAP_LEVELS, MAP_MESH, MAP_MAX_HANDLES,
-  MAP_FRAME_GRID, MAP_FRAME_LEVELS, MAP_FRAME_MESH,
+  MAP_FRAME_GRID, MAP_FRAME_LEVELS, MAP_FRAME_MESH, MAP_MAX_SAMPLES,
 } from '../shaders/mapping.js';
 
 import { letterbox } from '../frame.js';
@@ -12,16 +12,16 @@ import { registerModule } from '../moduleRegistry.js';
 // ARAP iterations on each level, coarsest first, and how far each Jacobi step
 // goes. A solve is all of them, from the coarsest level up, so its result
 // doesn't depend on what came before it.
-const ITERATIONS = [30, 50];
+const ITERATIONS = [20, 30, 40];
 const OMEGA = 0.85;
 // Each level's Chebyshev spectral radius, coarsest first, and the iteration
 // it starts at (Wang 2015). With these, the warp is within a tenth of a pixel
 // of where thousands of iterations take it.
-const RHO = [0.97, 0.99];
+const RHO = [0.97, 0.99, 0.995];
 const CHEB_START = 4;
 // The same for Subtract's lattice over the frame, coarsest level first
-const FRAME_ITERATIONS = [30, 40, 50];
-const FRAME_RHO = [0.97, 0.99, 0.995];
+const FRAME_ITERATIONS = [20, 30, 40, 60];
+const FRAME_RHO = [0.97, 0.99, 0.995, 0.998];
 // How much (B Bᵀ) is steadied before it is inverted, against its diagonal,
 // for pins almost on top of each other, and at least, for a pin whose control
 // points are all held (see mapMissFrag)
@@ -31,6 +31,9 @@ const NO_POINTS = new Array(MASK_MAX_POINTS * 4).fill(0);
 // The longest side of a mask's coverage buffer; a larger mask's runs coarser
 const COVER_MAX = 2048;
 const GAP = 6;            // screen pixels between the fullscreen panes
+// Points along an edge that pull the warp onto the output edge, one every
+// this many lattice cells (see mapSmoothFrag)
+const SAMPLE_SPACING = 1;
 let nextGeometryId = 0;
 
 // The uniform cubic B-spline's four weights at t in a cell
@@ -85,28 +88,29 @@ function fitAffine(src, dst) {
   return rows(a, b, -b, a);
 }
 
-// Mask's editor, for projection mapping. Each closed mask cuts a region from
-// the input, and the same mask on the output side places it: its points pin
-// the region's warp, which is as rigid as it can be between them. A mask's
-// output points follow its input points until one is dragged on the output
-// side; from then on the mask is pinned, and point.ox, point.oy hold them, in
-// uv of the frame. Subtract is the reverse: the picture outside the masks,
-// with holes, warped as one so the holes land on the output points.
-export class MappingModule extends MaskModule {
+// Masks drawn by hand, for projection mapping. Each closed mask cuts a region
+// from the input, and the same mask on the output side places it: the output
+// mask is built from its output points as the input mask is from its own,
+// straight edges straight and curves curved, and the region is warped as
+// rigidly as it can be to fill it. A mask's output points follow its input
+// points until one is dragged on the output side; from then on the mask is
+// pinned, and point.ox, point.oy hold them, in uv of the frame. Subtract is
+// the reverse: the picture outside the masks, with holes, warped as one so
+// the holes are the output masks.
+export class MappingModule extends MaskEditor {
   static uid = 'efcda987';
 
   constructor(glCanvas, id) {
-    super(glCanvas, id, 'Mapping');
+    super('Mapping', glCanvas, id);
     this.inputs = [{ id: '0e84', name: 'in', type: 'video' }];
     this.outputs = [{ id: '357b', name: 'out', type: 'video' }];
     this.params = {
-      // As Mask's; in Subtract the output points warp the picture round the
-      // holes (see Mapping Module)
+      // Add keeps the masks' insides, Subtract the outside (see Mapping Module)
       mode: {
         id: 'd87b', value: 0, min: 0, max: 1, step: 1, label: 'Mode', widget: 'dropdown',
         valueLabels: ['Add', 'Subtract'],
       },
-      // Logical pixels, on the input side, as Mask's are
+      // Logical pixels, on the output masks' edges
       feather: { id: '4745', value: 0, min: 0, max: 100, step: 0.1, label: 'Feather' },
       choke: { id: '0b89', value: 0, min: -50, max: 50, step: 0.1, label: 'Choke' },
     };
@@ -127,8 +131,9 @@ export class MappingModule extends MaskModule {
     this._frameLevelsN = MAP_FRAME_LEVELS;
     // Working buffers by lattice size
     this._levels = new Map();
-    // Subtract's lattice over the frame
+    // Subtract's lattice over the frame, and the output masks' coverage over it
     this._frame = null;
+    this._outBufs = { a: null, b: null };
     this.initShader = glCanvas.createShader(vertSrc, mapInitFrag);
     this.smoothShader = glCanvas.createShader(vertSrc, mapSmoothFrag);
     this.missShader = glCanvas.createShader(vertSrc, mapMissFrag);
@@ -208,7 +213,7 @@ export class MappingModule extends MaskModule {
     const masks = this._closedMasks();
     for (const [mask, st] of this._states) if (!masks.includes(mask)) this._dropState(mask, st);
     if (!masks.length) {
-      // No mask: the input passes through, as Mask's does
+      // No mask: the input passes through
       this._maskTex = null;
       this._composite(this.outputFBO, input, 0);
       return;
@@ -227,12 +232,10 @@ export class MappingModule extends MaskModule {
     const drawn = [];
     for (const mask of masks) {
       let st = this._states.get(mask);
-      if (!st) this._states.set(mask, st = { cov: { a: null, b: null } });
+      if (!st) this._states.set(mask, st = {});
       const coverKey = JSON.stringify([mask.points.map(p => [p.x, p.y, p.hin, p.hout]), feather, choke, W, H, d, this._gridN]);
       if (coverKey !== st.coverKey) {
         st.grid = this._grid(mask, W, H, reach);
-        const { origin, side } = st.grid;
-        st.cover = this._coverage([mask], { x: origin[0], y: origin[1], w: side, h: side }, st.cov, feather, choke, COVER_MAX);
         st.inverse = null;
         st.coverKey = coverKey;
         st.solveKey = null;
@@ -247,12 +250,23 @@ export class MappingModule extends MaskModule {
         while (pts.length < MASK_MAX_POINTS * 4) pts.push(0);
         this._solve(st, this._handles([mask]), {
           pinned: mask.pinned, levels: this._levelsN, pts, count: st.grid.poly.length, reach,
+          samples: this._samples([mask], st.grid.h),
           sched: this._schedule || { iterations: ITERATIONS, omega: OMEGA, rho: RHO, start: CHEB_START },
         });
         st.solveKey = solveKey;
         st.cpu = null;
       }
-      if (st.pos) drawn.push(st);
+      if (!st.pos) continue;
+      // The output mask's own coverage, over its bounding box
+      const out = this._outMask(mask);
+      const outKey = JSON.stringify([out.points.map(p => [p.x, p.y, p.hin, p.hout]), feather, choke, W, H, d]);
+      if (outKey !== st.outKey) {
+        st.outCov ??= { a: null, b: null };
+        st.outRegion = this._region(this._flatten(out, W, H, MASK_MAX_POINTS), reach);
+        st.outCover = this._coverage([out], st.outRegion, st.outCov, feather, choke, COVER_MAX);
+        st.outKey = outKey;
+      }
+      drawn.push(st);
     }
 
     const sh = this.warpShader;
@@ -264,21 +278,27 @@ export class MappingModule extends MaskModule {
     for (const st of drawn) {
       // p5 points every sampler at an empty texture after each draw, so they
       // are set again for each (see Development Conventions)
-      this._warpUniforms(sh, st, input, st.cover, 0, MAP_MESH);
+      this._warpUniforms(sh, st, input, st.outCover, st.outRegion, 0, MAP_MESH);
       g.model(this.geometry);
     }
     this.outputFBO.end();
   }
 
-  // Subtract: the input with Mask's holes, through one warp of the whole
-  // frame. Every closed mask's points pin it, those not moved where they are,
-  // and the frame's edge stays put, so the picture stretches round a hole
-  // that moves. Cells inside the holes, where nothing shows, are left out.
+  // Subtract: the input through one warp of the whole frame, with holes where
+  // the output masks are. Every closed mask's points pin it, those not moved
+  // where they are, and the frame's edge stays put, so the picture stretches
+  // round a hole that moves. Cells inside the holes, where nothing shows, are
+  // left out.
   _processSubtract(g, input, masks, reach) {
     const W = g.width, H = g.height, d = this.pixelDensity;
     const feather = Math.max(0, this.params.feather.value);
     const choke = this.params.choke.value;
-    const cover = this._buildMask(g);
+    const outs = masks.map(m => this._outMask(m));
+    const outKey = JSON.stringify([outs.map(m => m.points.map(p => [p.x, p.y, p.hin, p.hout])), feather, choke, W, H, d]);
+    if (outKey !== this._outKey) {
+      this._outCover = this._coverage(outs, { x: 0, y: 0, w: W, h: H }, this._outBufs, feather, choke);
+      this._outKey = outKey;
+    }
     const fr = this._frame ??= { flags: [] };
     const n = this._frameGridN, levels = this._frameLevelsN;
     const coverKey = JSON.stringify([masks.map(m => m.points.map(p => [p.x, p.y, p.hin, p.hout])), feather, choke, W, H, d, n, levels]);
@@ -308,6 +328,7 @@ export class MappingModule extends MaskModule {
       if (!fr.pos || fr.flags.some(f => !f)) return;
       this._solve(fr, handles, {
         pinned: masks.some(m => m.pinned), levels, flags: fr.flags, reach,
+        samples: this._samples(masks, fr.grid.h),
         sched: this._frameSchedule || { iterations: FRAME_ITERATIONS, omega: OMEGA, rho: FRAME_RHO, start: CHEB_START },
       });
       fr.solveKey = solveKey;
@@ -320,16 +341,18 @@ export class MappingModule extends MaskModule {
     g.blendMode(g.BLEND);
     g.noStroke();
     g.shader(sh);
-    this._warpUniforms(sh, fr, input, cover, 1, MAP_FRAME_MESH);
+    this._warpUniforms(sh, fr, input, this._outCover, { x: 0, y: 0, w: W, h: H }, 1, MAP_FRAME_MESH);
     g.model(this.frameGeometry);
     this.outputFBO.end();
   }
 
-  _warpUniforms(sh, st, input, cover, subtract, mesh) {
+  _warpUniforms(sh, st, input, cover, region, subtract, mesh) {
     const g = this.glCanvas;
     sh.setUniform('uPos', st.pos);
     sh.setUniform('tex0', input);
     sh.setUniform('uCover', cover);
+    sh.setUniform('uCoverOrigin', [region.x, region.y]);
+    sh.setUniform('uCoverSize', [region.w, region.h]);
     sh.setUniform('uSubtract', subtract);
     sh.setUniform('uMesh', mesh);
     sh.setUniform('uSize', st.grid.n + 1);
@@ -337,6 +360,115 @@ export class MappingModule extends MaskModule {
     sh.setUniform('uH', st.grid.h);
     sh.setUniform('uOrigin', st.grid.origin);
     sh.setUniform('uFrame', [g.width, g.height]);
+  }
+
+  // A mask on the output side: its output points, joined as its input points
+  // are, a straight edge straight and a curve curved. A curve point's handles
+  // go through the linear map that carries its two edges' chords onto their
+  // output chords, so a mask moved, turned or scaled as a whole keeps its
+  // curves exactly. Where the two chords lie nearly in line, they go through
+  // the chords' mean rotation and scale.
+  _outMask(mask) {
+    if (!mask.pinned) return mask;
+    const g = this.glCanvas;
+    const W = g.width, H = g.height;
+    const P = mask.points.map(p => [p.x * W, p.y * H]);
+    const Q = mask.points.map(p => [p.ox * W, p.oy * H]);
+    return {
+      closed: mask.closed,
+      points: mask.points.map((pt, i) => {
+        let hin = null, hout = null;
+        if (pt.hin || pt.hout) {
+          const [a, b, c, d] = this._pointMap(P, Q, i);
+          const map = (h) => h && [(a * h[0] * W + c * h[1] * H) / W, (b * h[0] * W + d * h[1] * H) / H];
+          hin = map(pt.hin);
+          hout = map(pt.hout);
+        }
+        return { x: pt.ox, y: pt.oy, hin, hout };
+      }),
+    };
+  }
+
+  // The linear map [a, b, c, d] (x' = a x + c y, y' = b x + d y) for point i's
+  // handles (see _outMask)
+  _pointMap(P, Q, i) {
+    const n = P.length;
+    const next = (i + 1) % n, prev = (i - 1 + n) % n;
+    const e1 = [P[next][0] - P[i][0], P[next][1] - P[i][1]], f1 = [Q[next][0] - Q[i][0], Q[next][1] - Q[i][1]];
+    const e2 = [P[prev][0] - P[i][0], P[prev][1] - P[i][1]], f2 = [Q[prev][0] - Q[i][0], Q[prev][1] - Q[i][1]];
+    const det = e1[0] * e2[1] - e1[1] * e2[0];
+    if (n >= 3 && Math.abs(det) > Math.sin(5 * Math.PI / 180) * Math.hypot(...e1) * Math.hypot(...e2)) {
+      const a = (f1[0] * e2[1] - f2[0] * e1[1]) / det, c = (f2[0] * e1[0] - f1[0] * e2[0]) / det;
+      const b = (f1[1] * e2[1] - f2[1] * e1[1]) / det, d = (f2[1] * e1[0] - f1[1] * e2[0]) / det;
+      // Not where the output turns the corner inside out
+      if (a * d - b * c > 0) return [a, b, c, d];
+    }
+    // The chords' rotation and scale, as complex ratios f / e, averaged
+    let re = 0, im = 0, k = 0;
+    for (const [e, f] of [[e1, f1], [e2, f2]]) {
+      const ee = e[0] * e[0] + e[1] * e[1];
+      if (ee < 1e-9) continue;
+      re += (f[0] * e[0] + f[1] * e[1]) / ee;
+      im += (f[1] * e[0] - f[0] * e[1]) / ee;
+      k++;
+    }
+    if (!k) return [1, 0, 0, 1];
+    re /= k;
+    im /= k;
+    return [re, im, -im, re];
+  }
+
+  // Edge i of a mask at t, 0–1, in frame pixels, as _flatten() draws it
+  _edgeAt(mask, i, t, W, H) {
+    const pts = mask.points;
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const p0 = [a.x * W, a.y * H], p3 = [b.x * W, b.y * H];
+    if (!a.hout && !b.hin) return [p0[0] + (p3[0] - p0[0]) * t, p0[1] + (p3[1] - p0[1]) * t];
+    const p1 = a.hout ? [p0[0] + a.hout[0] * W, p0[1] + a.hout[1] * H] : p0;
+    const p2 = b.hin ? [p3[0] + b.hin[0] * W, p3[1] + b.hin[1] * H] : p3;
+    return cubic(p0, p1, p2, p3, t);
+  }
+
+  // Points along the masks' edges, each paired with the same place on the
+  // output edge, [input x, y, output x, y] in frame pixels: SAMPLE_SPACING
+  // lattice cells apart, at most MAP_MAX_SAMPLES in all
+  _samples(masks, h) {
+    const g = this.glCanvas;
+    const W = g.width, H = g.height;
+    const edges = [];
+    for (const mask of masks) {
+      const out = this._outMask(mask);
+      for (let i = 0; i < mask.points.length; i++) {
+        let len = 0;
+        let q = this._edgeAt(mask, i, 0, W, H);
+        for (let k = 1; k <= 8; k++) {
+          const r = this._edgeAt(mask, i, k / 8, W, H);
+          len += Math.hypot(r[0] - q[0], r[1] - q[1]);
+          q = r;
+        }
+        edges.push({ mask, out, i, count: Math.max(0, Math.ceil(len / (h * SAMPLE_SPACING)) - 1) });
+      }
+    }
+    const total = edges.reduce((sum, e) => sum + e.count, 0);
+    const scale = total > MAP_MAX_SAMPLES ? MAP_MAX_SAMPLES / total : 1;
+    const samples = [];
+    for (const e of edges) {
+      const count = Math.floor(e.count * scale);
+      for (let k = 1; k <= count; k++) {
+        const t = k / (count + 1);
+        samples.push([...this._edgeAt(e.mask, e.i, t, W, H), ...this._edgeAt(e.out, e.i, t, W, H)]);
+      }
+    }
+    return samples;
+  }
+
+  // A region round a polygon, as far as the coverage reaches, on whole device
+  // pixels so the coverage's texels are the output's pixels
+  _region(poly, reach) {
+    const d = this.pixelDensity;
+    const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+    const x = Math.floor((Math.min(...xs) - reach) * d) / d, y = Math.floor((Math.min(...ys) - reach) * d) / d;
+    return { x, y, w: Math.ceil((Math.max(...xs) + reach) * d) / d - x, h: Math.ceil((Math.max(...ys) + reach) * d) / d - y };
   }
 
   // The masks' points as pins, [input x, y, output x, y] in frame pixels
@@ -380,7 +512,7 @@ export class MappingModule extends MaskModule {
   }
 
   _dropState(mask, st) {
-    for (const fbo of [st.pos, st.cov.a, st.cov.b]) if (fbo) fbo.remove();
+    for (const fbo of [st.pos, st.outCov?.a, st.outCov?.b]) if (fbo) fbo.remove();
     this._states.delete(mask);
   }
 
@@ -391,7 +523,7 @@ export class MappingModule extends MaskModule {
     const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     // On whole device pixels, so that unwarped, the coverage's texels are the
-    // output's pixels and the mask looks just as Mask's does
+    // output's pixels
     const d = this.pixelDensity;
     const n = this._gridN;
     const side = Math.ceil((Math.max(x1 - x0, y1 - y0, 1) + 2 * reach) * n / (n - 2) * d) / d;
@@ -532,6 +664,13 @@ export class MappingModule extends MaskModule {
     const flat = [];
     for (const hd of handles) flat.push(...hd);
     while (flat.length < MAP_MAX_HANDLES * 4) flat.push(0);
+    const samples = opts.samples || [];
+    if (pinned) {
+      this._sampleFBO ??= this.createFramebuffer({ width: MAP_MAX_SAMPLES, height: 1, density: 1, format: this.glCanvas.FLOAT, textureFiltering: this.glCanvas.NEAREST });
+      const data = new Float32Array(MAP_MAX_SAMPLES * 4);
+      samples.forEach((sm, k) => data.set(sm, k * 4));
+      this._upload(this._sampleFBO, MAP_MAX_SAMPLES, 1, data);
+    }
     const [affX, affY] = opts.flags ? [[1, 0, 0], [0, 1, 0]]
       : fitAffine(handles.map(hd => hd.slice(0, 2)), handles.map(hd => hd.slice(2)));
 
@@ -551,7 +690,10 @@ export class MappingModule extends MaskModule {
         uReach: opts.reach, uCount: opts.count || 1, uPts: opts.pts || NO_POINTS,
       });
       if (!pinned) return;
-      const pinUniforms = { uSize: n + 1, uN: n, uH: hl, uOrigin: origin, uHandleCount: handles.length, uHandles: flat };
+      const pinUniforms = {
+        uSize: n + 1, uN: n, uH: hl, uOrigin: origin, uHandleCount: handles.length, uHandles: flat,
+        uSamples: this._sampleFBO, uSampleCount: samples.length,
+      };
       let prev = cur;
       let w = 1;
       for (let i = 0; i < iters; i++) {
@@ -575,8 +717,8 @@ export class MappingModule extends MaskModule {
     }
   }
 
-  // The solved lattice on the CPU, for drawing the output side's outlines.
-  // Read back only when the fullscreen overlay asks, once a solve.
+  // The solved lattice on the CPU, read back once a solve, for checking the
+  // warp (see Mapping Module)
   _cpuGrid(st) {
     if (!st.cpu) {
       st.pos.loadPixels();
@@ -604,25 +746,10 @@ export class MappingModule extends MaskModule {
     return [px, py];
   }
 
-  // A mask's outline on the output side, in frame pixels: its input outline
-  // carried through the warp. The warp bends straight edges, so they are cut
-  // into short pieces first.
+  // A mask's outline on the output side, in frame pixels
   _outPoly(mask) {
     const g = this.glCanvas;
-    const poly = this._flatten(mask, g.width, g.height, MASK_MAX_POINTS);
-    // In Subtract, one warp of the frame moves every mask once any is pinned
-    const subtract = this._subtract();
-    const st = subtract ? this._frame : this._states.get(mask);
-    const warped = subtract ? this._closedMasks().some(m => m.pinned) : mask.pinned;
-    if (!warped || !st || !st.pos || !st.grid) return poly;
-    const step = Math.max(st.grid.h / 8, 2);
-    const out = [];
-    poly.forEach(([x0, y0], i) => {
-      const [x1, y1] = poly[(i + 1) % poly.length];
-      const n = Math.min(64, Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / step)));
-      for (let k = 0; k < n; k++) out.push(this._warpPoint(st, x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n));
-    });
-    return out;
+    return this._flatten(this._outMask(mask), g.width, g.height, MASK_MAX_POINTS);
   }
 
   // - - - Fullscreen panes - - -
@@ -637,16 +764,16 @@ export class MappingModule extends MaskModule {
     return { left, right, split: w + GAP / 2 };
   }
 
-  // Mask's editor works on the left pane
+  // MaskEditor's gestures work on the left pane
   _view(canvasW, canvasH) {
     return this._panes(canvasW, canvasH).left;
   }
 
   // The left pane shows the input with what the masks leave out dimmed, as
-  // Mask's fullscreen does, and the right pane the output
+  // MaskEditor's view does, and the right pane the output
   fullscreenPanes(canvasW, canvasH) {
     const { left, right } = this._panes(canvasW, canvasH);
-    // Mask's own view, from every closed mask's coverage over the frame
+    // The input masks' coverage over the frame, for MaskEditor's view
     if (this._input) this._maskTex = this._buildMask(this.glCanvas);
     return [{ fbo: this.fullscreenFBO(), ...left }, { fbo: this.outputFBO, ...right }];
   }
@@ -849,7 +976,8 @@ export class MappingModule extends MaskModule {
     ctx.save();
     ctx.lineJoin = 'round';
 
-    // The output side: outlines carried through the warp, and the points
+    // The output side: the output masks, and their points, round on a curve
+    // and square on a corner, as on the input side
     for (const mask of this._closedMasks()) {
       const poly = this._outPoly(mask);
       ctx.beginPath();
@@ -862,8 +990,15 @@ export class MappingModule extends MaskModule {
         ctx.fillStyle = sel ? color : '#000';
         ctx.strokeStyle = sel ? '#000' : color;
         ctx.lineWidth = 1;
-        ctx.fillRect(sx - 3, sy - 3, 6, 6);
-        ctx.strokeRect(sx - 2.5, sy - 2.5, 5, 5);
+        if (pt.hin || pt.hout) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillRect(sx - 3, sy - 3, 6, 6);
+          ctx.strokeRect(sx - 2.5, sy - 2.5, 5, 5);
+        }
       }
     }
     if (this.outXform && this.masks.includes(this.outXform.mask) && this.outXform.mask.closed) {
@@ -901,7 +1036,7 @@ export class MappingModule extends MaskModule {
 
   // - - - Patches - - -
 
-  // Mask's masks, and each pinned mask's output points as out: [[x, y], ...]
+  // MaskEditor's masks, and each pinned mask's output points as out: [[x, y], ...]
   saveState() {
     const state = super.saveState();
     if (!state) return null;
@@ -930,7 +1065,8 @@ export class MappingModule extends MaskModule {
     for (const [mask, st] of this._states) this._dropState(mask, st);
     for (const lv of this._levels.values()) for (const fbo of [lv.a, lv.b, lv.c]) if (fbo) fbo.remove();
     this._levels.clear();
-    for (const fbo of [this._invFBO, this._missFBO, this._yFBO, this._frame?.pos, ...(this._frame?.flags || [])]) if (fbo) fbo.remove();
+    for (const fbo of [this._invFBO, this._missFBO, this._yFBO, this._sampleFBO, this._outBufs.a, this._outBufs.b,
+      this._frame?.pos, ...(this._frame?.flags || [])]) if (fbo) fbo.remove();
     this._frame = null;
     this.glCanvas.freeGeometry(this.geometry);
     this.glCanvas.freeGeometry(this.frameGeometry);

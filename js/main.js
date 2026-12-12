@@ -71,7 +71,6 @@ import './modules/InpainterModule.js';
 import './modules/LevelsModule.js';
 import './modules/LUTModule.js';
 import './modules/MappingModule.js';
-import './modules/MaskModule.js';
 import './modules/MatteModule.js';
 import './modules/MosaicModule.js';
 import './modules/OpticalFlowModule.js';
@@ -203,7 +202,7 @@ const sketch = (p) => {
   };
 
   p.keyPressed = () => {
-    // When a GRASS, Conway, InkDrops, InkMarkers, WetPaint, Panorama, Twoscilloscope, ChromaKey, Mask or Mapping module is fullscreened it owns all keyboard input
+    // When a GRASS, Conway, InkDrops, InkMarkers, WetPaint, Panorama, Twoscilloscope, ChromaKey or Mapping module is fullscreened it owns all keyboard input
     if (ui.fullscreenMonitor !== null) {
       const fsmod = pipeline.graph.nodes.get(ui.fullscreenMonitor);
       if (fsmod && fsmod.type === 'GRASS') {
@@ -246,7 +245,7 @@ const sketch = (p) => {
         }
         return false;
       }
-      if (fsmod && (fsmod.type === 'Mask' || fsmod.type === 'Mapping')) {
+      if (fsmod && fsmod.type === 'Mapping') {
         // ESC exits fullscreen; Delete and Backspace remove the selected points or mask
         if (p.key === 'Escape') {
           fsmod.hideFullscreenUI();

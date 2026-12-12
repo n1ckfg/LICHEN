@@ -1,12 +1,11 @@
-import { Module } from './Module.js';
-import { vertSrc } from '../shaders/vert.js';
-import { maskFrag, maskShapeFrag, maskBlurFrag, MASK_MAX_POINTS, MASK_BLUR_MAX_SIGMA } from '../shaders/mask.js';
-import { letterbox } from '../frame.js';
-import { registerModule } from '../moduleRegistry.js';
+import { Module } from '../Module.js';
+import { vertSrc } from '../../shaders/vert.js';
+import { maskFrag, maskShapeFrag, maskBlurFrag, MASK_MAX_POINTS, MASK_BLUR_MAX_SIGMA } from '../../shaders/mapping-mask.js';
+import { letterbox } from '../../frame.js';
 
-// Mode, in drop-down order. Patches save it as its index, so append, never insert.
-const ADD = 0;          // the inside is kept, the outside transparent
-const SUBTRACT = 1;     // the inside is transparent
+// Mode, in drop-down order (Mapping's mode param). Patches save it as its
+// index, so append, never insert.
+const SUBTRACT = 1;     // the inside is transparent; 0, Add, keeps the inside
 
 const HIT = 7;          // screen pixels: how near a press must be to a point or handle
 const DRAG = 3;         // screen pixels a press moves before it is a drag
@@ -16,8 +15,9 @@ const SNAP = Math.PI / 12;  // Shift-rotate steps, 15°
 
 const OUTLINE = [90, 220, 255];
 
-// Mapping's editor shares these (see Mapping Module)
+// Mapping's output side shares these (see Mapping Module)
 export { HIT as MASK_HIT, DRAG as MASK_DRAG, OUTLINE as MASK_OUTLINE };
+export { cubic };
 
 // Affine maps in frame pixels: x' = a x + c y + e, y' = b x + d y + f
 const affine = {
@@ -38,28 +38,18 @@ function cubic(p0, p1, p2, p3, t) {
   return [a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]];
 }
 
+// Mapping's input side (see Mapping Module): masks drawn by hand, their
+// coverage, and the editor that draws them. It is not a module of its own;
+// MappingModule extends it and declares the ports and the mode, feather and
+// choke params it reads.
+//
 // A mask is { closed, points }, and a point { x, y, hin, hout }: its place in
 // uv of the frame (0–1 across, 0–1 down), and its handles as [du, dv] offsets
 // from it, or null on a corner. uv keeps a mask on the same part of the
 // picture when the frame changes size.
-export class MaskModule extends Module {
-  static uid = '7b91af60';
-
-  // Mapping builds on this class, with its own type (see Mapping Module)
-  constructor(glCanvas, id, type = 'Mask') {
+export class MaskEditor extends Module {
+  constructor(type, glCanvas, id) {
     super(type, glCanvas, id);
-    this.inputs = [{ id: '05f1', name: 'in', type: 'video' }];
-    this.outputs = [{ id: '1e56', name: 'out', type: 'video' }];
-    this.params = {
-      mode: {
-        id: '5a28', value: ADD, min: 0, max: 1, step: 1, label: 'Mode', widget: 'dropdown',
-        valueLabels: ['Add', 'Subtract'],
-      },
-      // Logical pixels
-      feather: { id: '7bf9', value: 0, min: 0, max: 100, step: 0.1, label: 'Feather' },
-      // Logical pixels: positive pulls each mask's edge in, negative pushes it out
-      choke: { id: 'd326', value: 0, min: -50, max: 50, step: 0.1, label: 'Choke' },
-    };
     this.masks = [];
     // Editing state, never saved: the selected points, the mask whose
     // transform box is showing ({ mask, angle }), the press being dragged and
@@ -90,14 +80,6 @@ export class MaskModule extends Module {
   }
 
   // - - - Rendering - - -
-
-  process(graph, glCanvas) {
-    const input = this.getInput(graph, 0);
-    this._input = input;
-    if (!input) return;
-    this._maskTex = this._buildMask(glCanvas);
-    this._composite(this.outputFBO, input, 0);
-  }
 
   _composite(fbo, input, dim) {
     const g = this.glCanvas;
@@ -832,4 +814,3 @@ export class MaskModule extends Module {
   }
 }
 
-registerModule('Mask', MaskModule);

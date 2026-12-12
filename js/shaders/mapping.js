@@ -11,24 +11,27 @@
 // and w is 1 when any cell round it does. ARAP is solved on the lattice, where
 // the mask's points, as pins, hold firmly; the B-spline makes the warp smooth
 // everywhere, pins included.
-import { MASK_MAX_POINTS } from './mask.js';
+import { MASK_MAX_POINTS } from './mapping-mask.js';
 
 // Lattice cells a side on the finest level. Coarser levels halve it, down to
 // MAP_GRID >> (MAP_LEVELS - 1). The mask spans all but the outer cell each
 // side, so every point of it has its 4 × 4 control points.
-export const MAP_GRID = 12;
-export const MAP_LEVELS = 2;
+export const MAP_GRID = 24;
+export const MAP_LEVELS = 3;
 // Cells a side of the mesh that draws a mask's warp
 export const MAP_MESH = 64;
 
 // Subtract warps the whole frame (see Mapping Module): a lattice of this many
 // cells a side over the frame's longer side, its levels, and its mesh
-export const MAP_FRAME_GRID = 24;
-export const MAP_FRAME_LEVELS = 3;
+export const MAP_FRAME_GRID = 48;
+export const MAP_FRAME_LEVELS = 4;
 export const MAP_FRAME_MESH = 128;
 
 // The most of a mask's points that pin its warp. Each is one uniform vector.
 export const MAP_MAX_HANDLES = 128;
+// The most points along the masks' edges that pull the warp onto the output
+// masks' edges, one texel each (see mapSmoothFrag)
+export const MAP_MAX_SAMPLES = 256;
 
 // Distance to the mask's outline, and the B-spline's weights
 const COMMON = `
@@ -138,34 +141,45 @@ void main() {
 // The pins: each moves its 4 × 4 control points the least that puts the
 // B-spline at the pin's place, in proportion to their weights. A point under
 // several pins takes the average of their moves, which stays stable, and
-// passes again close what is left. A point marked w = −1 is held where it is
-// (the frame's edge, in Subtract) and takes no move.
+// passes again close what is left. The masks' points pin exactly, in the end
+// (see mapMissFrag); points along their edges (uSamples) only pull, so that
+// the picture follows the output masks' edges as well as the lattice can
+// bend. A control point marked w = −1 is held where it is (the frame's edge,
+// in Subtract) and takes no move.
 const PIN_MOVE = `
 uniform vec2 uOrigin;
 uniform int uHandleCount;
 uniform vec4 uHandles[${MAP_MAX_HANDLES}];   // the pin's place in the input, then in the output
+uniform sampler2D uSamples;                  // the same, a texel each
+uniform int uSampleCount;
 ${COMMON}
+void pull(vec4 hd, vec2 ij, inout vec2 move, inout float pins) {
+  vec2 g = (hd.xy - uOrigin) / uH;
+  vec2 cell = clamp(floor(g), 1.0, uN - 2.0);
+  vec2 k = ij - cell + 1.0;
+  if (k.x < 0.0 || k.y < 0.0 || k.x > 3.0 || k.y > 3.0) return;
+  vec4 bx = bspline(g.x - cell.x), by = bspline(g.y - cell.y);
+  vec2 at = vec2(0.0);
+  for (int y = 0; y < 4; y++) {
+    vec2 row = vec2(0.0);
+    for (int x = 0; x < 4; x++) row += bx[x] * P(cell + vec2(float(x) - 1.0, float(y) - 1.0)).xy;
+    at += by[y] * row;
+  }
+  float norm = dot(bx, bx) * dot(by, by);
+  move += pick(bx, k.x) * pick(by, k.y) * (hd.zw - at) / norm;
+  pins += 1.0;
+}
 vec2 pinMove(vec2 ij) {
   vec2 move = vec2(0.0);
   if (P(ij).w < -0.5) return move;
   float pins = 0.0;
   for (int i = 0; i < ${MAP_MAX_HANDLES}; i++) {
     if (i >= uHandleCount) break;
-    vec4 hd = uHandles[i];
-    vec2 g = (hd.xy - uOrigin) / uH;
-    vec2 cell = clamp(floor(g), 1.0, uN - 2.0);
-    vec2 k = ij - cell + 1.0;
-    if (k.x < 0.0 || k.y < 0.0 || k.x > 3.0 || k.y > 3.0) continue;
-    vec4 bx = bspline(g.x - cell.x), by = bspline(g.y - cell.y);
-    vec2 at = vec2(0.0);
-    for (int y = 0; y < 4; y++) {
-      vec2 row = vec2(0.0);
-      for (int x = 0; x < 4; x++) row += bx[x] * P(cell + vec2(float(x) - 1.0, float(y) - 1.0)).xy;
-      at += by[y] * row;
-    }
-    float norm = dot(bx, bx) * dot(by, by);
-    move += pick(bx, k.x) * pick(by, k.y) * (hd.zw - at) / norm;
-    pins += 1.0;
+    pull(uHandles[i], ij, move, pins);
+  }
+  for (int i = 0; i < ${MAP_MAX_SAMPLES}; i++) {
+    if (i >= uSampleCount) break;
+    pull(texture2D(uSamples, vec2((float(i) + 0.5) / ${MAP_MAX_SAMPLES}.0, 0.5)), ij, move, pins);
   }
   return move / max(pins, 1.0);
 }
@@ -346,8 +360,10 @@ uniform float uH;
 uniform vec2 uOrigin;
 uniform vec2 uFrame;         // the frame's logical size
 uniform float uMesh;
+uniform vec2 uCoverOrigin;   // the output coverage's region, frame pixels
+uniform vec2 uCoverSize;
 varying vec2 vInUV;
-varying vec2 vCoverUV;
+varying vec2 vOutUV;
 ${COMMON}
 
 void main() {
@@ -362,27 +378,28 @@ void main() {
     p += by[y] * row;
   }
   vInUV = (uOrigin + g * uH) / uFrame;
-  vCoverUV = uv;
+  vOutUV = (p - uCoverOrigin) / uCoverSize;
   // gl_FragCoord.y = 0 is the top of a framebuffer
   gl_Position = vec4(p / uFrame * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
 
-// Add: the input through the mask's own coverage, which covers its lattice's
-// square. Subtract: the input through one minus the masks' coverage over the
-// frame, as Mask's Subtract, so the holes go where the warp takes them. Past
-// the input's edge there is nothing, rather than its edge pixels drawn out.
-// Premultiplied, for p5's BLEND.
+// The warped input through the output masks' coverage, where the fragment
+// lands, so the picture's edge is the output masks' own: Add, the mask's own
+// coverage; Subtract, one minus every mask's. Past the input's edge there is
+// nothing, rather than its edge pixels drawn out. Premultiplied, for p5's
+// BLEND.
 export const mapWarpFrag = `
 precision highp float;
 uniform sampler2D tex0;
 uniform sampler2D uCover;
 uniform float uSubtract;
 varying vec2 vInUV;
-varying vec2 vCoverUV;
+varying vec2 vOutUV;
 
 void main() {
-  float cover = uSubtract > 0.5 ? 1.0 - texture2D(uCover, vInUV).r : texture2D(uCover, vCoverUV).r;
+  float cover = texture2D(uCover, vOutUV).r;
+  if (uSubtract > 0.5) cover = 1.0 - cover;
   vec2 inside = step(0.0, vInUV) * step(vInUV, vec2(1.0));
   gl_FragColor = texture2D(tex0, vInUV) * (cover * inside.x * inside.y);
 }

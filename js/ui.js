@@ -34,7 +34,7 @@ void main() {
 const MODULE_CATEGORIES = {
   'Sources': ['Camera', 'Image', 'Mesh', 'Video'],
   'Sandin': ['AdderMultiplier', 'ColorEncoder', 'Comparator', 'Differentiator', 'FunctionGenerator', 'GRASS', 'Oscillator', 'SyncGenerator', 'ValueScrambler'],
-  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Mapping', 'Mask', 'Matte', 'Mosaic', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
+  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Mapping', 'Matte', 'Mosaic', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
   'Control': ['Calculator', 'Color', 'Constant', 'Random', 'Remap', 'Skeleton'],
   'Effects': ['BooleanLogic', 'BufferSmear', 'Cyberlace', 'FilmGrain', 'GameBoy', 'Glitch', 'HSFlow', 'HyperCard', 'LuminanceDelay', 'Maelstrom', 'PixelVision', 'SpatialSlice', 'TVLines', 'UnrealBloom', 'VHSC', 'VideoToasting'],
   'Generative': ['Cloudy', 'Coils', 'Conway', 'Crystalline', 'GridGuys', 'LetterForms', 'Protozoa', 'SpiralGalaxy', 'Swarm', 'TimeTunnel', 'Whitney', 'Yellowtail'],
@@ -79,7 +79,6 @@ const MODULE_COLORS = {
   Levels: color_utility,
   LUT: color_utility,
   Mapping: color_utility,
-  Mask: color_utility,
   Matte: color_utility,
   Mosaic: color_utility,
   OpticalFlow: color_utility,
@@ -1611,10 +1610,6 @@ export class NodeGraphUI {
         } else if (mod.type === 'Crop') {
           this._drawFBO(mod.fullscreenFBO(), dx, dy, dw, dh);
           mod.drawFullscreenOverlay(p, dx, dy, dw, dh);
-        } else if (mod.type === 'Mask') {
-          this._drawFBO(mod.fullscreenFBO(), dx, dy, dw, dh);
-          mod.drawFullscreenOverlay(p, dx, dy, dw, dh);
-          mod.showFullscreenUI();
         } else if (mod.type === 'Mapping') {
           // Two panes: the input with its masks, and the output
           for (const pane of mod.fullscreenPanes(p.width, p.height)) {
@@ -2250,12 +2245,12 @@ export class NodeGraphUI {
   mousePressed(mx, my, button, event) {
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
-      // Conway / InkDrops / InkMarkers / WetPaint / QTVR / Panorama / VRML / Latk / Mesh / RuttEtra / ChromaKey / Transform / Crop / Mask / Mapping: handle the click instead of exiting fullscreen
+      // Conway / InkDrops / InkMarkers / WetPaint / QTVR / Panorama / VRML / Latk / Mesh / RuttEtra / ChromaKey / Transform / Crop / Mapping: handle the click instead of exiting fullscreen
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' ||
                   mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' || mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'ChromaKey' ||
-                  mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
+                  mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
         const btnName = button === this.p.RIGHT ? 'right' : 'left';
-        // Mask and Mapping read the press's Shift, Ctrl and Alt
+        // Mapping reads the press's Shift, Ctrl and Alt
         mod.handleMouseDown(mx, my, this.p.width, this.p.height, btnName, event);
         return;
       }
@@ -2668,11 +2663,11 @@ export class NodeGraphUI {
   }
 
   mouseDragged(mx, my, event) {
-    // Conway: handle mouse drawing in fullscreen (QTVR / Panorama / VRML / Latk / Mesh / RuttEtra: turn the view; Transform: move, or turn with Alt; Crop: draw the box; Mask: edit the masks)
+    // Conway: handle mouse drawing in fullscreen (QTVR / Panorama / VRML / Latk / Mesh / RuttEtra: turn the view; Transform: move, or turn with Alt; Crop: draw the box; Mapping: edit the masks)
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' || mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' ||
-                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
+                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
         mod.handleMouseDrag(mx, my, this.p.width, this.p.height, Boolean(event && event.altKey), event);
         return;
       }
@@ -2733,7 +2728,7 @@ export class NodeGraphUI {
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' || mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' ||
-                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
+                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mapping' || isGridGuys3D(mod))) {
         mod.handleMouseUp();
         return;
       }
@@ -2933,8 +2928,8 @@ export class NodeGraphUI {
       if (mod && (mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || isGridGuys3D(mod))) {
         mod.handleDoubleClick();
       }
-      // Mask, Mapping: a double-click on a point shows its mask's transform box
-      if (mod && (mod.type === 'Mask' || mod.type === 'Mapping')) {
+      // Mapping: a double-click on a point shows its mask's transform box
+      if (mod && mod.type === 'Mapping') {
         mod.handleDoubleClick(mx, my, this.p.width, this.p.height);
       }
       // The graph is hidden, so a double-click mustn't reach its nodes
