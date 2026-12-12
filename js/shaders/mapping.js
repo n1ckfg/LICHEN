@@ -18,8 +18,14 @@ import { MASK_MAX_POINTS } from './mask.js';
 // side, so every point of it has its 4 × 4 control points.
 export const MAP_GRID = 12;
 export const MAP_LEVELS = 2;
-// Cells a side of the mesh that draws the warp
+// Cells a side of the mesh that draws a mask's warp
 export const MAP_MESH = 64;
+
+// Subtract warps the whole frame (see Mapping Module): a lattice of this many
+// cells a side over the frame's longer side, its levels, and its mesh
+export const MAP_FRAME_GRID = 24;
+export const MAP_FRAME_LEVELS = 3;
+export const MAP_FRAME_MESH = 128;
 
 // The most of a mask's points that pin its warp. Each is one uniform vector.
 export const MAP_MAX_HANDLES = 128;
@@ -54,9 +60,12 @@ float signedDist(float d2, float wind) {
 // A level's starting control points: the coarser level's, bilinearly, or with
 // none the affine map that best fits the pins. It also marks the cells that
 // take part: those within the coverage's reach of the mask, and two more
-// cells, the B-spline's reach.
+// cells, the B-spline's reach. With uUseFlags it takes the marks from uFlags
+// instead, where the frame's lattice has them from the CPU.
 export const mapInitFrag = `
 precision highp float;
+uniform sampler2D uFlags;
+uniform float uUseFlags;
 uniform sampler2D uCoarse;
 uniform float uHasCoarse;
 uniform float uCoarseSize;   // the coarser level's texels a side
@@ -86,6 +95,12 @@ void main() {
               mix(coarse(vec2(k0.x, k1.y)), coarse(k1), f.x), f.y);
   } else {
     pos = vec2(dot(uAffX, vec3(rest, 1.0)), dot(uAffY, vec3(rest, 1.0)));
+  }
+  if (uUseFlags > 0.5) {
+    vec4 f = texture2D(uFlags, (ij + 0.5) / (uN + 1.0));
+    // A held point stays exactly at its place
+    gl_FragColor = vec4(f.w < -0.5 ? rest : pos, f.zw);
+    return;
   }
 
   // The four cells round this vertex, by their centres: top-left, top-right,
@@ -123,7 +138,8 @@ void main() {
 // The pins: each moves its 4 × 4 control points the least that puts the
 // B-spline at the pin's place, in proportion to their weights. A point under
 // several pins takes the average of their moves, which stays stable, and
-// passes again close what is left.
+// passes again close what is left. A point marked w = −1 is held where it is
+// (the frame's edge, in Subtract) and takes no move.
 const PIN_MOVE = `
 uniform vec2 uOrigin;
 uniform int uHandleCount;
@@ -131,6 +147,7 @@ uniform vec4 uHandles[${MAP_MAX_HANDLES}];   // the pin's place in the input, th
 ${COMMON}
 vec2 pinMove(vec2 ij) {
   vec2 move = vec2(0.0);
+  if (P(ij).w < -0.5) return move;
   float pins = 0.0;
   for (int i = 0; i < ${MAP_MAX_HANDLES}; i++) {
     if (i >= uHandleCount) break;
@@ -299,6 +316,10 @@ void main() {
   vec2 ij = floor(gl_FragCoord.xy);
   vec4 s = texture2D(uPos, (ij + 0.5) / uSize);
   vec2 move = vec2(0.0);
+  if (s.w < -0.5) {
+    gl_FragColor = s;
+    return;
+  }
   for (int i = 0; i < ${MAP_MAX_HANDLES}; i++) {
     if (i >= uHandleCount) break;
     vec2 g = (uHandles[i].xy - uOrigin) / uH;
@@ -312,7 +333,7 @@ void main() {
 }
 `;
 
-// The warp: a MAP_MESH × MAP_MESH mesh over the mask's square, each vertex
+// The warp: a uMesh × uMesh mesh over the lattice's square, each vertex
 // placed by the B-spline and taking the input from where it was. aPosition.xy
 // is the vertex's (i, j).
 export const mapWarpVert = `
@@ -324,12 +345,13 @@ uniform float uN;
 uniform float uH;
 uniform vec2 uOrigin;
 uniform vec2 uFrame;         // the frame's logical size
+uniform float uMesh;
 varying vec2 vInUV;
 varying vec2 vCoverUV;
 ${COMMON}
 
 void main() {
-  vec2 uv = aPosition.xy / ${MAP_MESH}.0;
+  vec2 uv = aPosition.xy / uMesh;
   vec2 g = uv * uN;
   vec2 cell = clamp(floor(g), 1.0, uN - 2.0);
   vec4 bx = bspline(g.x - cell.x), by = bspline(g.y - cell.y);
@@ -346,18 +368,22 @@ void main() {
 }
 `;
 
-// The input through the mask's own coverage, which covers its lattice's
-// square, premultiplied for p5's BLEND. Past the input's edge there is
-// nothing, rather than its edge pixels drawn out.
+// Add: the input through the mask's own coverage, which covers its lattice's
+// square. Subtract: the input through one minus the masks' coverage over the
+// frame, as Mask's Subtract, so the holes go where the warp takes them. Past
+// the input's edge there is nothing, rather than its edge pixels drawn out.
+// Premultiplied, for p5's BLEND.
 export const mapWarpFrag = `
 precision highp float;
 uniform sampler2D tex0;
 uniform sampler2D uCover;
+uniform float uSubtract;
 varying vec2 vInUV;
 varying vec2 vCoverUV;
 
 void main() {
+  float cover = uSubtract > 0.5 ? 1.0 - texture2D(uCover, vInUV).r : texture2D(uCover, vCoverUV).r;
   vec2 inside = step(0.0, vInUV) * step(vInUV, vec2(1.0));
-  gl_FragColor = texture2D(tex0, vInUV) * (texture2D(uCover, vCoverUV).r * inside.x * inside.y);
+  gl_FragColor = texture2D(tex0, vInUV) * (cover * inside.x * inside.y);
 }
 `;
