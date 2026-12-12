@@ -142,7 +142,7 @@ With a fullscreen Monitor on a Restore M and nothing else in the patch, the page
 ### Module Categories
 
 - **Sources**: Camera, Image, Mesh, Video
-- **Utility**: Blur, Brcosa, Channel, ChromaKey, Crop, Delay, Displacer, Dither, Edges, Example, Inpainter, Levels, LUT, Mapping, Matte, Mosaic, OpticalFlow, Resample, Restore, ScreenBlend, Sharpen, Slitscan, Transform, VideoMixer
+- **Utility**: Blur, Brcosa, Channel, ChromaKey, Crop, Delay, Displacer, Dither, Edges, Example, Inpainter, Levels, LUT, Mapping, Matte, Mosaic, NoiseReduce, OpticalFlow, Resample, Restore, ScreenBlend, Sharpen, Slitscan, Transform, VideoMixer
 - **Control**: Calculator, Color, Constant, Random, Remap, Skeleton
 - **Generative**: Cloudy, Coils, Conway, Crystalline, GridGuys, LetterForms, Protozoa, SpiralGalaxy, Swarm, TimeTunnel, Whitney, Yellowtail
 - **Drawing**: InkDrops, InkMarkers, WetPaint
@@ -1094,6 +1094,43 @@ Width and Height were checked in headless Chrome on an M2 Max, with a 640×480 t
 Restore Soft costs the same, and Clamp adds about 0.2 ms at density 1. UL can't hold 60 fps on its own, and at density 2 neither can VL. The first frame drawn with a newly loaded model took up to 21 ms at density 1 and 69 ms at density 2.
 
 The table is for an output of the frame's size. Cost follows the output's pixel count: measured for M from 1280×960 to 3840×2160, the time per pixel varied by under 10%. So 1440×1080 costs 1.3 times the Density 2 column, 1920×1440 2.25 times, and 3840×2160 6.75 times. Memory follows it too. A pass buffer takes 8 bytes a pixel, and with Clamp on M holds 10 of them and UL 27: 124 MB and 336 MB at 1440×1080, and 664 MB and 1.8 GB at 3840×2160. Showing a bigger output on a Monitor costs more again (see Full-size copies in Node Previews).
+
+## NoiseReduce Module
+
+The NoiseReduce module (`js/modules/NoiseReduceModule.js`, `js/shaders/noise-reduce.js`) reduces noise in its input: a temporal average where the picture holds still, then an edge-avoiding spatial filter. It works in YCoCg (luma plus two colour-difference channels), so colour noise, which looks worst, can be smoothed harder than luma. Pictures are premultiplied and every step is a weighted average, so they are filtered as they are.
+
+**Params.**
+
+| Param | Label | Range | Default | Sets |
+| --- | --- | --- | --- | --- |
+| `strength` | Strength | 0–100 | 25 | The noise's standard deviation in thousandths of full scale: 25 is about 6 levels of 255. At 0 the input passes through |
+| `temporal` | Temporal | 0–0.98 | 0.8 | The most the last frames may weigh where the picture holds still. At 0 the filter is spatial only, for stills or constant motion |
+| `detail` | Detail | 0–1 | 0.5 | How closely the spatial filter keeps edges and texture: each step of 1/3 halves its range weights' reach |
+| `chroma` | Chroma | 1–4 | 2 | How much further the range weights reach for colour than for luma |
+| `mix` | Mix | 0–1 | 1 | From the input (0) to the filtered picture (1) |
+
+**Passes**, each frame, all full size:
+1. **Temporal weight** (`noiseWeightFrag`): each pixel's history weighs w, up to Temporal as far as the last result agrees with the new frame. The two 3×3 means are compared, not the pixels, since they have a third of the noise and texture blurs both alike, and w falls off as exp(−d² / 4σ²). It also carries forward v, the share of the noise's variance the result keeps: a blend (1 − w) new + w old keeps (1 − w)² + w² v. w and v go to a pair of buffers that swap each frame.
+2. **Temporal blend** (`noiseTemporalFrag`): the last result is clamped near the new frame's 3×3 neighbourhood, within 0.5 of its standard deviation of the mean in each of Y, Co, Cg and alpha (variance clipping, Salvi 2016), so what moved away can't trail behind. Then it is blended in by w. The result is the next frame's history, in a second pair of buffers.
+3. **Spatial levels** (`noiseSpatialFrag`): an à-trous wavelet (Dammertz et al. 2010), a 5×5 B3-spline kernel whose taps are 1, 2, 4 and 8 device pixels apart, one more level for each doubling of the pixel density so it reaches as far across the picture. Each tap is weighed by how near its luma and alpha are to the centre's, and its chroma also by how near its chroma is. The range weights reach as far as the noise the pixel has left, σ √v, halving each level as the noise does. Where much noise is left, taps are judged against a blend of the centre and its 3×3 mean, by √v, with range weights 0.35 as wide. The centre tap always counts in full. The last level writes the output, blends back to the input by Mix, and dithers by one 8-bit level, scaled by alpha so colour stays within it, so the smooth gradients it leaves don't band.
+
+The history, weights and levels are half floats where the GPU can draw to them: a running average moves a pixel less than one 8-bit level a frame, which an 8-bit buffer would round away. Without half floats they are 8-bit, and Temporal averages less.
+
+*Why these choices,* measured on Vermeer's painting with Gaussian noise of known σ drawn fresh each frame. Scores are PSNR against the clean picture, at a 640×480 frame and density 2, σ 6.4 levels (input 32.1 dB):
+- **Temporal first, then spatial,** with the spatial filter set per pixel by v. A global setting, assuming the frames had averaged the noise everywhere, did worse than the spatial filter of the time alone where the picture moved (39.6 against 41.1 dB).
+- **Comparing means, not pixels:** comparing the new 3×3 mean with the history's centre pixel read texture as motion, so the frames barely averaged where the picture had detail.
+- **Variance clipping:** clamping to the neighbourhood's min and max let the picture lag where it moved slowly, since noise widens that range. Clipping at 0.5 of the standard deviation took a 1-pixel-a-frame pan from 40.1 to 42.2 dB and cost 0.5 dB on a still picture.
+- **The blended centre:** under heavy noise the filter otherwise gathered taps alike in noise into flat patches with jagged edges, like watercolour, which change every frame. The blend removes them, for 0.3–1 dB less PSNR with Temporal on and 1.5 dB with it off (spatial alone fell from 41.1 to 39.6 dB at σ 6.4, where there were no patches to remove). Scaling it by √v, rather than v, removed more of the patches in motion, for 0.7 dB on a still picture, where the cracks in the paint still show. The centre tap counts in full: a floor on every weight instead blurred the picture away on the deeper levels, whose narrow range weights leave the centre the only tap alike enough.
+- **The defaults** (Temporal 0.8, Detail 0.5, Chroma 2) scored highest among the settings tried.
+
+**Cost.** In headless Chrome on an M2 Max, measured by throughput (the module run K times a frame, configs alternated in one run): 0.22 ms at a 640×480 frame and density 1, 1.24 ms at density 2 (0.95 ms with Temporal 0), and about 2.3–3.7 ms at 1280×720 and density 2, where runs varied with the GPU's power state.
+
+**Checked** in headless Chrome:
+- **Noise removed,** in PSNR, at density 2 against an input of 32.1 dB: 44.5 still, 41.3 panning 1 pixel a frame, 40.9 panning 4. At σ 12.8 levels (input 26.6 dB): 41.0, 38.6 and 38.1. Spatial alone (Temporal 0): 39.6 still, 40.2 panning 4. At density 1: 40.1 still, 36.8 spatial alone.
+- **Strength set wrong:** at half or twice the noise's σ, 1–3 dB below Strength matched to it. On a clean input at Strength 25, the output was 47.5 dB still and 43 panning.
+- **The temporal average,** with its weight fixed and the clamp off, matched a running average computed in JS on the same frames to 56 dB.
+- **Transparent input** (through Mapping with a feathered mask): colour never passed alpha, and alpha moved at most 2 levels, at the mask's soft edge.
+- **Strength 0 and Mix 0** passed the input through unchanged. After the frame was resized, every buffer took the new size and the output was as clean as before. A patch saves the params by id, and the palette lists the module under Utility.
 
 ## DepthAnything Module
 

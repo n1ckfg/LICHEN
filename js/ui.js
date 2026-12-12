@@ -34,7 +34,7 @@ void main() {
 const MODULE_CATEGORIES = {
   'Sources': ['Camera', 'Image', 'Mesh', 'Video'],
   'Sandin': ['AdderMultiplier', 'ColorEncoder', 'Comparator', 'Differentiator', 'FunctionGenerator', 'GRASS', 'Oscillator', 'SyncGenerator', 'ValueScrambler'],
-  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Mapping', 'Matte', 'Mosaic', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
+  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Mapping', 'Matte', 'Mosaic', 'NoiseReduce', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
   'Control': ['Calculator', 'Color', 'Constant', 'Random', 'Remap', 'Skeleton'],
   'Effects': ['BooleanLogic', 'BufferSmear', 'Cyberlace', 'FilmGrain', 'GameBoy', 'Glitch', 'HSFlow', 'HyperCard', 'LuminanceDelay', 'Maelstrom', 'PixelVision', 'SpatialSlice', 'TVLines', 'UnrealBloom', 'VHSC', 'VideoToasting'],
   'Generative': ['Cloudy', 'Coils', 'Conway', 'Crystalline', 'GridGuys', 'LetterForms', 'Protozoa', 'SpiralGalaxy', 'Swarm', 'TimeTunnel', 'Whitney', 'Yellowtail'],
@@ -86,6 +86,7 @@ const MODULE_COLORS = {
   Restore: color_utility,
   ScreenBlend: color_utility,
   Sharpen: color_utility,
+  NoiseReduce: color_utility,
   Slitscan: color_utility,
   Transform: color_utility,
   VideoMixer: color_utility,
