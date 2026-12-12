@@ -439,6 +439,21 @@ export class NodeGraphUI {
     win.requestAnimationFrame(tick);
   }
 
+  // Copy a Monitor's picture to its second-screen window and its recording,
+  // if it has them. Both copy the picture whole, so they need it at full
+  // size: full is a copy already made this frame (_drawFBO's), or one is made.
+  // Called once a frame for every Monitor, from its node or, in fullscreen,
+  // where no node is drawn, from the fullscreen branch.
+  _feedMonitor(mod, full = null) {
+    const ext = mod.hasExtWindow && mod.hasExtWindow();
+    if (ext) this._keepDrawingFrom(mod._extWindow);
+    const rec = mod._recordingCanvas && mod.isRecording && mod.isRecording();
+    if (!ext && !rec) return;
+    full ??= this._fullSize(mod.displayTexture);
+    if (ext) mod._blitToExtWindow(full);
+    if (rec) mod._blitToRecordingCanvas(full);
+  }
+
   // Render a Framebuffer onto the P2D main canvas from a copy of it at full
   // size. Returns the canvas holding that copy.
   _drawFBO(fbo, x, y, w, h) {
@@ -1619,14 +1634,15 @@ export class NodeGraphUI {
           mod.showFullscreenUI();
         } else if (mod.type === 'Monitor') {
           if (mod.displayTexture) {
-            const full = this._drawFBO(mod.displayTexture, dx, dy, dw, dh);
-            // Blit to recording canvas for single-monitor recording
-            if (mod._recordingCanvas && mod.isRecording && mod.isRecording()) {
-              mod._blitToRecordingCanvas(full);
-            }
+            this._feedMonitor(mod, this._drawFBO(mod.displayTexture, dx, dy, dw, dh));
           }
         } else if (mod.outputFBO) {
           this._drawFBO(mod.outputFBO, dx, dy, dw, dh);
+        }
+        // No node is drawn in fullscreen, so feed the other Monitors' pop-outs
+        // and recordings from here
+        for (const other of graph.nodes.values()) {
+          if (other !== mod && other.type === 'Monitor' && other.displayTexture) this._feedMonitor(other);
         }
       }
       return;
@@ -2114,19 +2130,7 @@ export class NodeGraphUI {
       screenWell(preview);
       if (mod.displayTexture) {
         this._drawPreview(mod, preview);
-        // The second-screen window and the recording copy the picture whole, so they need it at full size
-        const ext = mod.hasExtWindow && mod.hasExtWindow();
-        if (ext) this._keepDrawingFrom(mod._extWindow);
-        const rec = mod._recordingCanvas && mod.isRecording && mod.isRecording();
-        const full = (ext || rec) ? this._fullSize(mod.displayTexture) : null;
-        // Blit to external second-screen window if open
-        if (ext) {
-          mod._blitToExtWindow(full);
-        }
-        // Blit to recording canvas for single-monitor recording
-        if (rec) {
-          mod._blitToRecordingCanvas(full);
-        }
+        this._feedMonitor(mod);
       }
 
       // FPS display
