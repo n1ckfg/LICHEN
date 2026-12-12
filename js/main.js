@@ -246,7 +246,8 @@ const sketch = (p) => {
         return false;
       }
       if (fsmod && fsmod.type === 'Mapping') {
-        // ESC exits fullscreen; Delete and Backspace remove the selected points or mask
+        // ESC exits fullscreen; Delete and Backspace remove the selected points or mask,
+        // or on the output side put output points back on their input points
         if (p.key === 'Escape') {
           fsmod.hideFullscreenUI();
           ui.fullscreenMonitor = null;

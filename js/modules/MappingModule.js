@@ -923,6 +923,28 @@ export class MappingModule extends MaskEditor {
     }
   }
 
+  _resetOut() {
+    const points = this.outXform ? this.outXform.mask.points : [...this.outSelected];
+    const masks = new Set();
+    for (const pt of points) {
+      const mask = this._maskOf(pt);
+      if (!mask || !mask.pinned) continue;
+      pt.ox = pt.x;
+      pt.oy = pt.y;
+      masks.add(mask);
+    }
+    for (const mask of masks) {
+      if (!mask.points.every(pt => pt.ox === pt.x && pt.oy === pt.y)) continue;
+      mask.pinned = false;
+      for (const pt of mask.points) {
+        delete pt.ox;
+        delete pt.oy;
+      }
+    }
+    this.outDrag = null;
+    this.outBox = null;
+  }
+
   _outBoxSelect(d, b) {
     const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1);
     const y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
@@ -952,9 +974,16 @@ export class MappingModule extends MaskEditor {
     this.outXform = { mask: hit.mask, angle: 0 };
   }
 
-  // Points and masks are added and removed on the input side only
+  // Points and masks are added and removed on the input side only. On the
+  // output side, Delete and Backspace put output points back on their input
+  // points: the selected ones, or every point of the mask whose output
+  // transform box is showing. A mask whose output points are all back
+  // follows its input points again, as before any was moved.
   handleKey(key, keyCode, p) {
-    if (this.activePane === 'right') return;
+    if (this.activePane === 'right') {
+      if (key === 'Delete' || key === 'Backspace') this._resetOut();
+      return;
+    }
     super.handleKey(key, keyCode, p);
     this.outSelected = new Set([...this.outSelected].filter(pt => this._maskOf(pt)));
   }
