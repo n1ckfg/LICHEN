@@ -2,7 +2,7 @@ import { Module } from './Module.js';
 import { registerModule } from '../moduleRegistry.js';
 import { XYInputs, findPieces } from './latk/strokes.js';
 import { U8g2 } from './esp32/u8g2.js';
-import { esp32Frag, esp32RgbFrag, esp32ImageFrag } from '../shaders/esp32.js';
+import { esp32Frag, esp32RgbFrag, esp32ImageFrag, esp32LedStateFrag, esp32LedFrag } from '../shaders/esp32.js';
 import { vertSrc } from '../shaders/vert.js';
 
 // The port's pace: the ESP32 takes about 30 ms to send the full buffer over a
@@ -19,6 +19,7 @@ const COLORS = [
 ];
 const RGB = 4;          // the Color option with a colour a pixel, from the 8-colour palette
 const IMAGE_PORT = 2;
+const LED = 1;          // the Look option with a lit LED in an epoxy dome a pixel
 
 // An ESP32 drawing on a 1-bit SSD1306 OLED through U8g2, from the JavaScript
 // port of QtPy Death Star Plans by Okubo Heavy Industries. The port played
@@ -33,10 +34,14 @@ const IMAGE_PORT = 2;
 //
 // The in port takes a picture. Each buffer, a shader samples it at the
 // display's pixels, placed as the strokes are, and maps it to what the display
-// can show: in RGB, the nearest of the 8 palette colours, Black, Red, Green,
-// Blue, Yellow, Cyan, Magenta and White; in the 1-bit colours, lit where it is
-// bright. With nothing on X and Y the picture is the display. With either pin
+// can show: in RGB, its colour, which the LED look takes to the nearest of the
+// 8 palette colours, Black, Red, Green, Blue, Yellow, Cyan, Magenta and White;
+// in the 1-bit colours, lit where it is bright. With nothing on X and Y the picture is the display. With either pin
 // cabled, the strokes say which pixels are on and the picture colours them.
+//
+// Look picks the panel: the port's OLED, or LEDs in epoxy domes, which turn on
+// and off on per-channel curves over Rise and Fall, with a hot die, a diffuser
+// and a halo, tone mapped.
 export class ESP32Module extends Module {
   static uid = '6b72b69a';
 
@@ -62,10 +67,26 @@ export class ESP32Module extends Module {
       },
       // Seconds of a frame-rate control input drawn at once, as Twoscilloscope's
       trail: { id: '84d1', value: 1, min: 0.1, max: 10, step: 0.1, label: 'Trail' },
+      // LED unless changed. A patch saved before Look has none, so it gets LED too
+      look: {
+        id: 'e492', value: LED, min: 0, max: 1, step: 1, label: 'Look',
+        widget: 'dropdown', valueLabels: ['OLED', 'LED'],
+      },
+      // The LED look's own: its turn-on and turn-off in ms, the dome's width of
+      // a cell, and the strength of its three layers of light and of the whole
+      rise: { id: 'd985', value: 70, min: 0, max: 500, step: 1, label: 'Rise ms' },
+      fall: { id: '4133', value: 140, min: 0, max: 1000, step: 1, label: 'Fall ms' },
+      size: { id: '3e39', value: 0.8, min: 0.2, max: 1, step: 0.01, label: 'LED Size' },
+      core: { id: '0429', value: 1, min: 0, max: 4, step: 0.01, label: 'Core' },
+      diffuse: { id: 'c129', value: 1, min: 0, max: 4, step: 0.01, label: 'Diffuse' },
+      halo: { id: 'cc6e', value: 1, min: 0, max: 8, step: 0.01, label: 'Halo' },
+      exposure: { id: '59f8', value: 1, min: 0, max: 4, step: 0.01, label: 'Exposure' },
     };
     this.createShader(esp32Frag);
     this.rgbShader = glCanvas.createShader(vertSrc, esp32RgbFrag);
     this.imageShader = glCanvas.createShader(vertSrc, esp32ImageFrag);
+    this.ledStateShader = glCanvas.createShader(vertSrc, esp32LedStateFrag);
+    this.ledShader = glCanvas.createShader(vertSrc, esp32LedFrag);
     this.createOutputFBO();
 
     this.xy = new XYInputs();
@@ -77,6 +98,11 @@ export class ESP32Module extends Module {
     // The input mapped to the display, with the strokes over it: the panel's
     // texture while a picture comes in
     this.image = this.createFramebuffer({ width: w, height: h, density: 1, textureFiltering: glCanvas.NEAREST });
+    // The LEDs' state, a texel a display pixel, read from one and written to
+    // the other each step: per channel, where it is in its turn-on or turn-off
+    const stateOpts = { width: w, height: h, density: 1, format: glCanvas.FLOAT, textureFiltering: glCanvas.NEAREST };
+    this.ledState = [this.createFramebuffer(stateOpts), this.createFramebuffer(stateOpts)];
+    this.settleUntil = -Infinity;   // when the last LED transition ends
 
     this.clock = 0;           // virtual ms, as the port's vclock
     this.due = 0;             // when the next buffer goes to the panel
@@ -86,7 +112,8 @@ export class ESP32Module extends Module {
 
   process(graph, glCanvas) {
     const now = performance.now();
-    this.clock += Math.min(Math.max(now - this.lastTime, 0), MAX_DT);
+    const dt = Math.min(Math.max(now - this.lastTime, 0), MAX_DT);
+    this.clock += dt;
     this.lastTime = now;
 
     // Read every frame, so a pin that brings only a value keeps a trail of 60
@@ -114,12 +141,30 @@ export class ESP32Module extends Module {
     const image = this.getInput(graph, IMAGE_PORT);
     const color = Math.round(this.params.color.value);
     const strokesOnly = graph.getInputConnections(this.id).some(c => c.toPort === 0 || c.toPort === 1);
-    const look = ((color * 2 + Math.round(this.params.grid.value)) * 2 + (image ? 1 : 0)) * 2 + (strokesOnly ? 1 : 0);
-    if (!this.u8g2.dirty && look === this.drawnLook && !(image && sent)) return;
-    if (this.u8g2.dirty) this._upload(glCanvas);
-    if (image) this._drawImage(image, color === RGB, strokesOnly, glCanvas);
+    const led = Math.round(this.params.look.value) === LED;
+    const p = this.params;
+    const look = [color, Math.round(p.grid.value), image ? 1 : 0, strokesOnly ? 1 : 0].concat(
+      led ? ['led', p.size.value, p.core.value, p.diffuse.value, p.halo.value, p.exposure.value] : []).join();
+    const changed = this.u8g2.dirty || look !== this.drawnLook || (image && sent);
+    if (changed) {
+      if (this.u8g2.dirty) this._upload(glCanvas);
+      if (image) this._drawImage(image, color === RGB, led, strokesOnly, glCanvas);
+    }
+    const target = image ? this.image : this.panel;
+    if (!led) {
+      if (!changed) return;
+      this.drawnLook = look;
+      this._drawPanel(glCanvas, target, color === RGB);
+      return;
+    }
+    // LEDs are drawn on every frame until their last turn-on or turn-off
+    // since the display changed has run its course
+    const rise = Math.max(0, p.rise.value), fall = Math.max(0, p.fall.value);
+    if (changed) this.settleUntil = this.clock + Math.max(rise, fall) + 2 * MAX_DT;
+    if (!changed && this.clock > this.settleUntil) return;
+    this._stepLeds(target, dt, rise, fall, glCanvas);
     this.drawnLook = look;
-    this._drawPanel(glCanvas, image ? this.image : this.panel, color === RGB);
+    this._drawLeds(glCanvas, color === RGB);
   }
 
   // The output came back cleared, and the canvas maps onto the display by its
@@ -138,6 +183,7 @@ export class ESP32Module extends Module {
     this.u8g2.resize(w, h);
     this.panel.resize(w, h);
     this.image.resize(w, h);
+    for (const fbo of this.ledState) fbo.resize(w, h);
     this.texData = new Uint8Array(w * h * 4);
     return true;
   }
@@ -217,7 +263,7 @@ export class ESP32Module extends Module {
 
   // The input mapped to the display's pixels and its palette: the whole
   // display, or only the shown strokes' pixels (see esp32ImageFrag)
-  _drawImage(src, rgb, strokesOnly, glCanvas) {
+  _drawImage(src, rgb, quantize, strokesOnly, glCanvas) {
     const { w: W, h: H } = this.u8g2;
     this.image.begin();
     glCanvas.clear();
@@ -227,9 +273,63 @@ export class ESP32Module extends Module {
     this.imageShader.setUniform('uRes', [W, H]);
     this.imageShader.setUniform('uCanvas', this._canvasRect(glCanvas));
     this.imageShader.setUniform('uRgb', rgb ? 1 : 0);
+    this.imageShader.setUniform('uQuantize', quantize ? 1 : 0);
     this.imageShader.setUniform('uStrokesOnly', strokesOnly ? 1 : 0);
     this.renderQuad();
     this.image.end();
+  }
+
+  // Move every LED dt ms on through its turn-on or turn-off, toward target
+  _stepLeds(target, dt, rise, fall, glCanvas) {
+    const [src, dst] = this.ledState;
+    const sh = this.ledStateShader;
+    dst.begin();
+    glCanvas.clear();
+    glCanvas.shader(sh);
+    sh.setUniform('uState', src);
+    sh.setUniform('uTarget', target);
+    sh.setUniform('uRes', [this.u8g2.w, this.u8g2.h]);
+    // A time of 0 switches at once
+    sh.setUniform('uStepOn', rise > 0 ? dt / rise : 1);
+    sh.setUniform('uStepOff', fall > 0 ? dt / fall : 1);
+    this.renderQuad();
+    dst.end();
+    this.ledState = [dst, src];
+  }
+
+  // The panel's place in the frame, as _drawPanel lays it out
+  _panelRect(glCanvas) {
+    const { w: W, h: H } = this.u8g2;
+    const fw = glCanvas.width, fh = glCanvas.height;
+    const cell = Math.min(fw / W, fh / H);
+    const pw = cell * W, ph = cell * H;
+    const px = Math.round((fw - pw) / 2), py = fh - Math.round((fh - ph) / 2) - ph;
+    return { cell, rect: [px, py, pw, ph] };
+  }
+
+  _drawLeds(glCanvas, rgb) {
+    const { w: W, h: H } = this.u8g2;
+    const { cell, rect } = this._panelRect(glCanvas);
+    const p = this.params;
+    const sh = this.ledShader;
+    this.outputFBO.begin();
+    glCanvas.clear();
+    glCanvas.shader(sh);
+    sh.setUniform('uTex', this.ledState[0]);
+    sh.setUniform('uRes', [W, H]);
+    sh.setUniform('uFrame', [glCanvas.width, glCanvas.height]);
+    sh.setUniform('uRect', rect);
+    sh.setUniform('uCellPx', cell * this.pixelDensity);
+    sh.setUniform('uColor', COLORS[Math.round(p.color.value)]);
+    sh.setUniform('uMono', rgb ? 0 : 1);
+    sh.setUniform('uGrid', Math.round(p.grid.value));
+    sh.setUniform('uSize', p.size.value);
+    sh.setUniform('uCore', p.core.value);
+    sh.setUniform('uDiffuse', p.diffuse.value);
+    sh.setUniform('uHalo', p.halo.value);
+    sh.setUniform('uExposure', p.exposure.value);
+    this.renderQuad();
+    this.outputFBO.end();
   }
 
   // tex holds the display a texel a pixel: the strokes, or the input with them
@@ -267,6 +367,8 @@ export class ESP32Module extends Module {
     this.panel = null;
     this.image.remove();
     this.image = null;
+    for (const fbo of this.ledState) fbo.remove();
+    this.ledState = null;
     super.dispose();
   }
 }
