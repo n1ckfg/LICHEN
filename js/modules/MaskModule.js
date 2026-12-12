@@ -16,6 +16,9 @@ const SNAP = Math.PI / 12;  // Shift-rotate steps, 15°
 
 const OUTLINE = [90, 220, 255];
 
+// Mapping's editor shares these (see Mapping Module)
+export { HIT as MASK_HIT, DRAG as MASK_DRAG, OUTLINE as MASK_OUTLINE };
+
 // Affine maps in frame pixels: x' = a x + c y + e, y' = b x + d y + f
 const affine = {
   mul: (m, n) => [
@@ -42,8 +45,9 @@ function cubic(p0, p1, p2, p3, t) {
 export class MaskModule extends Module {
   static uid = '7b91af60';
 
-  constructor(glCanvas, id) {
-    super('Mask', glCanvas, id);
+  // Mapping builds on this class, with its own type (see Mapping Module)
+  constructor(glCanvas, id, type = 'Mask') {
+    super(type, glCanvas, id);
     this.inputs = [{ id: '05f1', name: 'in', type: 'video' }];
     this.outputs = [{ id: '1e56', name: 'out', type: 'video' }];
     this.params = {
@@ -69,8 +73,7 @@ export class MaskModule extends Module {
     this.version = 0;
     this._builtKey = null;
     this._maskTex = null;
-    this._fboA = null;
-    this._fboB = null;
+    this._bufs = { a: null, b: null };
     this._input = null;
     this._viewFBO = null;
 
@@ -105,10 +108,14 @@ export class MaskModule extends Module {
     sh.setUniform('tex0', input);
     sh.setUniform('uMask', this._maskTex || input);
     sh.setUniform('uMasked', this._maskTex ? 1 : 0);
-    sh.setUniform('uSubtract', Math.round(this.params.mode.value) === SUBTRACT ? 1 : 0);
+    sh.setUniform('uSubtract', this._subtract() ? 1 : 0);
     sh.setUniform('uDim', dim);
     this.renderQuad();
     fbo.end();
+  }
+
+  _subtract() {
+    return Math.round(this.params.mode.value) === SUBTRACT;
   }
 
   // Fullscreen shows the output with what the mask takes away dimmed, not
@@ -141,29 +148,37 @@ export class MaskModule extends Module {
       this._builtKey = null;
       return null;
     }
-    const d = this.pixelDensity;
-    const W = g.width, H = g.height;
     const feather = Math.max(0, this.params.feather.value);
     const choke = this.params.choke.value;
-    // Feather is the Gaussian's reach either side, so sigma is half of it, as
-    // Blur's radius is. A wide one runs on a coarser grid.
+    const key = `${this.version}|${feather}|${choke}|${g.width}|${g.height}|${this.pixelDensity}`;
+    if (key === this._builtKey && this._maskTex) return this._maskTex;
+    this._builtKey = key;
+    return this._coverage(masks, { x: 0, y: 0, w: g.width, h: g.height }, this._bufs, feather, choke);
+  }
+
+  // The coverage of masks over a region of the frame ({ x, y, w, h }, logical
+  // pixels), 0–1 in red, drawn into bufs.a and bufs.b (made or resized here).
+  // Returns the one holding it. Feather is the Gaussian's reach either side,
+  // so sigma is half of it, as Blur's radius is; a wide one runs on a coarser
+  // grid. maxSize holds the buffers' longer side, coarsening the grid too.
+  _coverage(masks, region, bufs, feather, choke, maxSize = Infinity) {
+    const g = this.glCanvas;
+    const d = this.pixelDensity;
+    const W = g.width, H = g.height;
     const sigma = feather / 2 * d;
     let k = 1;
-    while (sigma / k > MASK_BLUR_MAX_SIGMA && k < 64) k *= 2;
-    const key = `${this.version}|${feather}|${choke}|${W}|${H}|${d}`;
-    if (key === this._builtKey && this._maskTex) return this._maskTex;
-
-    const fw = Math.max(1, Math.ceil(W * d / k));
-    const fh = Math.max(1, Math.ceil(H * d / k));
-    this._fboA = this._sizedFBO(this._fboA, fw, fh);
-    this._fboB = this._sizedFBO(this._fboB, fw, fh);
-    const sx = fw / W, sy = fh / H;
+    while ((sigma / k > MASK_BLUR_MAX_SIGMA || Math.max(region.w, region.h) * d / k > maxSize) && k < 64) k *= 2;
+    const fw = Math.max(1, Math.ceil(region.w * d / k));
+    const fh = Math.max(1, Math.ceil(region.h * d / k));
+    bufs.a = this._sizedFBO(bufs.a, fw, fh);
+    bufs.b = this._sizedFBO(bufs.b, fw, fh);
+    const sx = fw / region.w, sy = fh / region.h;
 
     // Each mask over its own bounding box, as far out as it can reach, so
     // the cost follows the masks' area rather than the frame's
     const margin = Math.max(0, -choke) + 1 / sx;
     const sh = this.shapeShader;
-    const fbo = this._fboA;
+    const fbo = bufs.a;
     fbo.begin();
     g.clear();
     g.blendMode(g.LIGHTEST);
@@ -172,14 +187,15 @@ export class MaskModule extends Module {
     for (const mask of masks) {
       const poly = this._flatten(mask, W, H, MASK_MAX_POINTS);
       const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
-      const x0 = Math.max(0, Math.floor((Math.min(...xs) - margin) * sx));
-      const y0 = Math.max(0, Math.floor((Math.min(...ys) - margin) * sy));
-      const x1 = Math.min(fw, Math.ceil((Math.max(...xs) + margin) * sx));
-      const y1 = Math.min(fh, Math.ceil((Math.max(...ys) + margin) * sy));
+      const x0 = Math.max(0, Math.floor((Math.min(...xs) - margin - region.x) * sx));
+      const y0 = Math.max(0, Math.floor((Math.min(...ys) - margin - region.y) * sy));
+      const x1 = Math.min(fw, Math.ceil((Math.max(...xs) + margin - region.x) * sx));
+      const y1 = Math.min(fh, Math.ceil((Math.max(...ys) + margin - region.y) * sy));
       if (x1 <= x0 || y1 <= y0) continue;
       const pts = [];
       for (const [x, y] of poly) pts.push(x, y, 0, 0);
       while (pts.length < MASK_MAX_POINTS * 4) pts.push(0);
+      sh.setUniform('uOrigin', [region.x, region.y]);
       sh.setUniform('uPxScale', [sx, sy]);
       sh.setUniform('uChoke', choke);
       sh.setUniform('uCount', poly.length);
@@ -189,10 +205,10 @@ export class MaskModule extends Module {
     g.blendMode(g.BLEND);
     fbo.end();
 
-    let src = this._fboA;
-    let dst = this._fboB;
+    let src = bufs.a;
+    let dst = bufs.b;
     if (feather > 0) {
-      const sigmaT = feather / 2 * (fw / W);
+      const sigmaT = feather / 2 * sx;
       const bh = this.blurShader;
       for (const step of [[1 / fw, 0], [0, 1 / fh]]) {
         dst.begin();
@@ -206,7 +222,6 @@ export class MaskModule extends Module {
         [src, dst] = [dst, src];
       }
     }
-    this._builtKey = key;
     return src;
   }
 
@@ -256,10 +271,14 @@ export class MaskModule extends Module {
   // pixels. u and v are the box's axes, hx and hy its half-sizes.
   _xformBox() {
     const g = this.glCanvas;
-    const { mask, angle } = this.xform;
+    return this._boxOf(this._flatten(this.xform.mask, g.width, g.height), this.xform.angle);
+  }
+
+  // A polygon's extent along axes turned by angle, as _xformBox() gives it
+  _boxOf(poly, angle) {
     const c = Math.cos(angle), s = Math.sin(angle);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [x, y] of this._flatten(mask, g.width, g.height)) {
+    for (const [x, y] of poly) {
       const lx = x * c + y * s, ly = -x * s + y * c;
       x0 = Math.min(x0, lx); x1 = Math.max(x1, lx);
       y0 = Math.min(y0, ly); y1 = Math.max(y1, ly);
@@ -480,14 +499,15 @@ export class MaskModule extends Module {
         break;
       }
       case 'xform':
-        this._dragXform(d, [u * W, v * H], shift);
+        this._applyAffine(d.snap, this._xformMatrix(d, [u * W, v * H], shift, this.xform));
         break;
     }
   }
 
-  // Turning, scaling and moving a mask through its transform box, always from
-  // where the drag started, so nothing drifts
-  _dragXform(d, cur, shift) {
+  // Turning, scaling and moving a mask through its transform box: the affine
+  // map, in frame pixels, from where the drag started, so nothing drifts.
+  // Turning also turns the box (xform.angle).
+  _xformMatrix(d, cur, shift, xform) {
     const g = this.glCanvas;
     const { center: c, u, v, hx, hy } = d.box;
     const [x0, y0] = this._toUV(d.view, d.sx, d.sy);
@@ -499,7 +519,7 @@ export class MaskModule extends Module {
     } else if (d.part === 'rotate') {
       let a = Math.atan2(cur[1] - c[1], cur[0] - c[0]) - Math.atan2(start[1] - c[1], start[0] - c[0]);
       if (shift) a = Math.round((d.angle0 + a) / SNAP) * SNAP - d.angle0;
-      this.xform.angle = d.angle0 + a;
+      xform.angle = d.angle0 + a;
       m = affine.mul(T(c[0], c[1]), affine.mul(affine.rotate(a), T(-c[0], -c[1])));
     } else {
       // A side scales its axis about the opposite side; Shift scales both alike
@@ -516,7 +536,7 @@ export class MaskModule extends Module {
       m = affine.mul(T(anchor[0], anchor[1]), affine.mul(affine.rotate(angle),
         affine.mul(affine.scale(fx, fy), affine.mul(affine.rotate(-angle), T(-anchor[0], -anchor[1])))));
     }
-    this._applyAffine(d.snap, m);
+    return m;
   }
 
   handleMouseUp() {
@@ -704,7 +724,7 @@ export class MaskModule extends Module {
       });
     }
 
-    if (this.xform && this.masks.includes(this.xform.mask)) this._drawXform(ctx, view);
+    if (this.xform && this.masks.includes(this.xform.mask)) this._drawXformBox(ctx, view, this._xformBox());
     else this.xform = null;
 
     // The selection box, as marching ants like Crop's
@@ -723,8 +743,7 @@ export class MaskModule extends Module {
     ctx.restore();
   }
 
-  _drawXform(ctx, view) {
-    const box = this._xformBox();
+  _drawXformBox(ctx, view, box) {
     const grips = this._xformGrips(box).map(gr => ({ ...gr, s: this._pxToScreen(view, gr.at) }));
     const corners = grips.filter(gr => gr.part === 'rotate');
     ctx.beginPath();
@@ -806,8 +825,9 @@ export class MaskModule extends Module {
   dispose() {
     this.hideFullscreenUI();
     this._hintEl.remove();
-    for (const fbo of [this._fboA, this._fboB, this._viewFBO]) if (fbo) fbo.remove();
-    this._fboA = this._fboB = this._viewFBO = this._maskTex = null;
+    for (const fbo of [this._bufs.a, this._bufs.b, this._viewFBO]) if (fbo) fbo.remove();
+    this._bufs = { a: null, b: null };
+    this._viewFBO = this._maskTex = null;
     super.dispose();
   }
 }

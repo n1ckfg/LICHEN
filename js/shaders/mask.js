@@ -22,6 +22,7 @@ export const MASK_BLUR_MAX_SIGMA = 8;
 // framebuffer (see Framebuffer Orientation in ARCHITECTURE.md).
 export const maskShapeFrag = `
 precision highp float;
+uniform vec2 uOrigin;        // the frame pixel at this target's corner
 uniform vec2 uPxScale;       // this target's pixels per logical pixel, across and down
 uniform float uChoke;        // logical pixels: positive pulls the edge in
 uniform int uCount;
@@ -41,7 +42,7 @@ void edge(vec2 p, vec2 a, vec2 b, inout float d2, inout float wind) {
 }
 
 void main() {
-  vec2 p = gl_FragCoord.xy / uPxScale;
+  vec2 p = uOrigin + gl_FragCoord.xy / uPxScale;
   float d2 = 1e12;
   float wind = 0.0;
   vec2 first = uPts[0].xy;
