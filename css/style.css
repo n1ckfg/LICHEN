@@ -564,3 +564,8 @@ canvas {
 body.chromakey-picking canvas {
   cursor: crosshair;
 }
+
+/* Mask's fullscreen editor */
+body.mask-editing canvas {
+  cursor: crosshair;
+}

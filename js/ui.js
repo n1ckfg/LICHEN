@@ -34,8 +34,8 @@ void main() {
 const MODULE_CATEGORIES = {
   'Sources': ['Camera', 'Image', 'Mesh', 'Video'],
   'Sandin': ['AdderMultiplier', 'ColorEncoder', 'Comparator', 'Differentiator', 'FunctionGenerator', 'GRASS', 'Oscillator', 'SyncGenerator', 'ValueScrambler'],
-  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Matte', 'Mosaic', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
-  'Control': ['Calculator', 'Constant', 'Random', 'Remap', 'Skeleton'],
+  'Utility': ['Blur', 'Brcosa', 'Channel', 'ChromaKey', 'Crop', 'Delay', 'Displacer', 'Dither', 'Edges', 'Inpainter', 'Levels', 'LUT', 'Mask', 'Matte', 'Mosaic', 'OpticalFlow', 'Resample', 'Restore', 'ScreenBlend', 'Sharpen', 'Slitscan', 'Transform', 'VideoMixer'],
+  'Control': ['Calculator', 'Color', 'Constant', 'Random', 'Remap', 'Skeleton'],
   'Effects': ['BooleanLogic', 'BufferSmear', 'Cyberlace', 'FilmGrain', 'GameBoy', 'Glitch', 'HSFlow', 'HyperCard', 'LuminanceDelay', 'Maelstrom', 'PixelVision', 'SpatialSlice', 'TVLines', 'UnrealBloom', 'VHSC', 'VideoToasting'],
   'Generative': ['Cloudy', 'Coils', 'Conway', 'Crystalline', 'GridGuys', 'LetterForms', 'Protozoa', 'SpiralGalaxy', 'Swarm', 'TimeTunnel', 'Whitney', 'Yellowtail'],
   'Drawing': ['InkDrops', 'InkMarkers', 'WetPaint'],
@@ -78,6 +78,7 @@ const MODULE_COLORS = {
   Inpainter: color_utility,
   Levels: color_utility,
   LUT: color_utility,
+  Mask: color_utility,
   Matte: color_utility,
   Mosaic: color_utility,
   OpticalFlow: color_utility,
@@ -90,6 +91,7 @@ const MODULE_COLORS = {
   VideoMixer: color_utility,
   // - - - CONTROL - - -
   Calculator: color_control,
+  Color: color_control,
   Constant: color_control,
   Random: color_control,
   Remap: color_control,
@@ -999,6 +1001,7 @@ export class NodeGraphUI {
     this._closeSeedField();
     const mod = this.pipeline.graph.nodes.get(nodeId);
     const el = seedField(String(mod.triggerText(paramName) ?? ''), {
+      clean: (text) => mod.cleanSeed(paramName, text),
       close: () => { if (this._seedField?.el === el) this._seedField = null; },
       apply: (seed) => this.pipeline.graph.nodes.get(nodeId)?.fireTrigger(paramName, seed),
     });
@@ -1607,6 +1610,10 @@ export class NodeGraphUI {
         } else if (mod.type === 'Crop') {
           this._drawFBO(mod.fullscreenFBO(), dx, dy, dw, dh);
           mod.drawFullscreenOverlay(p, dx, dy, dw, dh);
+        } else if (mod.type === 'Mask') {
+          this._drawFBO(mod.fullscreenFBO(), dx, dy, dw, dh);
+          mod.drawFullscreenOverlay(p, dx, dy, dw, dh);
+          mod.showFullscreenUI();
         } else if (mod.type === 'Monitor') {
           if (mod.displayTexture) {
             const full = this._drawFBO(mod.displayTexture, dx, dy, dw, dh);
@@ -2232,15 +2239,16 @@ export class NodeGraphUI {
     p.drawingContext.globalAlpha = prevAlpha;
   }
 
-  mousePressed(mx, my, button) {
+  mousePressed(mx, my, button, event) {
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
-      // Conway / InkDrops / InkMarkers / WetPaint / QTVR / Panorama / VRML / Latk / Mesh / RuttEtra / ChromaKey / Transform / Crop: handle the click instead of exiting fullscreen
+      // Conway / InkDrops / InkMarkers / WetPaint / QTVR / Panorama / VRML / Latk / Mesh / RuttEtra / ChromaKey / Transform / Crop / Mask: handle the click instead of exiting fullscreen
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' ||
                   mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' || mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'ChromaKey' ||
-                  mod.type === 'Transform' || mod.type === 'Crop' || isGridGuys3D(mod))) {
+                  mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || isGridGuys3D(mod))) {
         const btnName = button === this.p.RIGHT ? 'right' : 'left';
-        mod.handleMouseDown(mx, my, this.p.width, this.p.height, btnName);
+        // Mask reads the press's Shift, Ctrl and Alt
+        mod.handleMouseDown(mx, my, this.p.width, this.p.height, btnName, event);
         return;
       }
       // GRASS: the mouse button is the joystick's trigger, so a click stays (ESC leaves)
@@ -2652,12 +2660,12 @@ export class NodeGraphUI {
   }
 
   mouseDragged(mx, my, event) {
-    // Conway: handle mouse drawing in fullscreen (QTVR / Panorama / VRML / Latk / Mesh / RuttEtra: turn the view; Transform: move, or turn with Alt; Crop: draw the box)
+    // Conway: handle mouse drawing in fullscreen (QTVR / Panorama / VRML / Latk / Mesh / RuttEtra: turn the view; Transform: move, or turn with Alt; Crop: draw the box; Mask: edit the masks)
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' || mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' ||
-                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || isGridGuys3D(mod))) {
-        mod.handleMouseDrag(mx, my, this.p.width, this.p.height, Boolean(event && event.altKey));
+                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || isGridGuys3D(mod))) {
+        mod.handleMouseDrag(mx, my, this.p.width, this.p.height, Boolean(event && event.altKey), event);
         return;
       }
     }
@@ -2717,7 +2725,7 @@ export class NodeGraphUI {
     if (this.fullscreenMonitor !== null) {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
       if (mod && (mod.type === 'Conway' || mod.type === 'Yellowtail' || mod.type === 'InkDrops' || mod.type === 'InkMarkers' || mod.type === 'WetPaint' || mod.type === 'QTVR' || mod.type === 'Panorama' || mod.type === 'VRML' ||
-                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || isGridGuys3D(mod))) {
+                  mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || mod.type === 'Transform' || mod.type === 'Crop' || mod.type === 'Mask' || isGridGuys3D(mod))) {
         mod.handleMouseUp();
         return;
       }
@@ -2916,6 +2924,10 @@ export class NodeGraphUI {
       const mod = this.pipeline.graph.nodes.get(this.fullscreenMonitor);
       if (mod && (mod.type === 'Latk' || mod.type === 'Mesh' || mod.type === 'RuttEtra' || isGridGuys3D(mod))) {
         mod.handleDoubleClick();
+      }
+      // Mask: a double-click on a point shows its mask's transform box
+      if (mod && mod.type === 'Mask') {
+        mod.handleDoubleClick(mx, my, this.p.width, this.p.height);
       }
       // The graph is hidden, so a double-click mustn't reach its nodes
       return;

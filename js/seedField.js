@@ -15,8 +15,10 @@ export function cleanSeed(text) {
 
 // The field, filled with value and not yet in the page. apply(seed) runs on
 // Enter with a valid seed; close() runs once, however it closes, before apply.
-// To close it from outside, call its cancel().
-export function seedField(value, { apply, close }) {
+// clean(text) reads the text, returning what apply gets or null when it isn't
+// valid; it is cleanSeed unless a button takes something else, as Color's Hex
+// takes a web colour. To close it from outside, call its cancel().
+export function seedField(value, { apply, close, clean = cleanSeed }) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'seed-field';
@@ -36,7 +38,7 @@ export function seedField(value, { apply, close }) {
     e.stopPropagation();
     if (e.key === 'Enter') {
       e.preventDefault();
-      const seed = cleanSeed(input.value);
+      const seed = clean(input.value);
       // Not a seed: say so, and leave the field open to fix it
       if (!seed) { input.classList.add('invalid'); return; }
       finish();

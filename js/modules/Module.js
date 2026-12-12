@@ -1,5 +1,6 @@
 import { vertSrc } from '../shaders/vert.js';
 import { StringSeed } from '../stringseed.js';
+import { cleanSeed } from '../seedField.js';
 
 // A param's seed candidates: its step grid over the whole range (random: true)
 // or over a narrower [lo, hi]. toPrecision drops the float drift of lo + i*step.
@@ -241,6 +242,12 @@ export class Module {
   // Whether a right-click turns the trigger's button into a seed field
   takesSeed(name) {
     return name === 'reseed';
+  }
+
+  // What the trigger's field makes of the text typed into it, passed on to
+  // onTrigger(), or null when it isn't valid. A seed is hex digits.
+  cleanSeed(name, text) {
+    return cleanSeed(text);
   }
 
   // Text on a trigger param's button, and what its seed field opens with

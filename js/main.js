@@ -70,6 +70,7 @@ import './modules/EdgesModule.js';
 import './modules/InpainterModule.js';
 import './modules/LevelsModule.js';
 import './modules/LUTModule.js';
+import './modules/MaskModule.js';
 import './modules/MatteModule.js';
 import './modules/MosaicModule.js';
 import './modules/OpticalFlowModule.js';
@@ -81,6 +82,7 @@ import './modules/TransformModule.js';
 import './modules/VideoMixerModule.js';
 // - - - CONTROL - - -
 import './modules/CalculatorModule.js';
+import './modules/ColorModule.js';
 import './modules/ConstantModule.js';
 import './modules/RandomModule.js';
 import './modules/RemapModule.js';
@@ -170,7 +172,7 @@ const sketch = (p) => {
   };
 
   p.mousePressed = (e) => {
-    ui.mousePressed(p.mouseX, p.mouseY, p.mouseButton);
+    ui.mousePressed(p.mouseX, p.mouseY, p.mouseButton, e);
   };
 
   p.mouseDragged = (e) => {
@@ -200,7 +202,7 @@ const sketch = (p) => {
   };
 
   p.keyPressed = () => {
-    // When a GRASS, Conway, InkDrops, InkMarkers, WetPaint, Panorama, Twoscilloscope or ChromaKey module is fullscreened it owns all keyboard input
+    // When a GRASS, Conway, InkDrops, InkMarkers, WetPaint, Panorama, Twoscilloscope, ChromaKey or Mask module is fullscreened it owns all keyboard input
     if (ui.fullscreenMonitor !== null) {
       const fsmod = pipeline.graph.nodes.get(ui.fullscreenMonitor);
       if (fsmod && fsmod.type === 'GRASS') {
@@ -235,6 +237,16 @@ const sketch = (p) => {
       }
       if (fsmod && (fsmod.type === 'InkMarkers' || fsmod.type === 'WetPaint')) {
         // ESC exits fullscreen and hides the toolbar; the rest are the sketch's keys
+        if (p.key === 'Escape') {
+          fsmod.hideFullscreenUI();
+          ui.fullscreenMonitor = null;
+        } else {
+          fsmod.handleKey(p.key, p.keyCode, p);
+        }
+        return false;
+      }
+      if (fsmod && fsmod.type === 'Mask') {
+        // ESC exits fullscreen; Delete and Backspace remove the selected points or mask
         if (p.key === 'Escape') {
           fsmod.hideFullscreenUI();
           ui.fullscreenMonitor = null;
