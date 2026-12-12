@@ -1823,7 +1823,7 @@ Reading the pins and finding the strokes later moved into `latk/strokes.js`, for
 
 ## ESP32 Module
 
-The ESP32 module (`js/modules/ESP32Module.js`, `js/modules/esp32/u8g2.js`, `js/shaders/esp32.js`) is an ESP32 drawing on a 1-bit SSD1306 OLED through the U8g2 library. The display is Width × Height pixels, the port's 128 × 64 unless changed. It comes from the JavaScript port of QtPy Death Star Plans by Okubo Heavy Industries (`Deathstar_plans/index.html` in the DeathStarTrenchRuns project). The port played that sketch's animation. The module has X and Y control pins instead and draws what comes in on them, in the form Twoscilloscope takes, so Latk's X and Y outputs put a Latk drawing on the display.
+The ESP32 module (`js/modules/ESP32Module.js`, `js/modules/esp32/u8g2.js`, `js/shaders/esp32.js`) is an ESP32 drawing on a 1-bit SSD1306 OLED through the U8g2 library. The display is Width × Height pixels, the port's 128 × 64 unless changed. It comes from the JavaScript port of QtPy Death Star Plans by Okubo Heavy Industries (`Deathstar_plans/index.html` in the DeathStarTrenchRuns project). The port played that sketch's animation. The module has X and Y control pins instead and draws what comes in on them, in the form Twoscilloscope takes, so Latk's X and Y outputs put a Latk drawing on the display. Its `in` video port takes a picture, which the RGB Color shows in an 8-colour palette (see The picture).
 
 **Kept from the port:**
 - **The display:** `esp32/u8g2.js` is the port's software display, a draw buffer and the buffer the panel shows, with its `drawPixel()` and its `drawLine()`, a port of U8g2's Bresenham line.
@@ -1838,15 +1838,15 @@ The ESP32 module (`js/modules/ESP32Module.js`, `js/modules/esp32/u8g2.js`, `js/s
 | --- | --- | --- | --- | --- |
 | `width` | Width | 1–256 | 128 | The display's pixels across |
 | `height` | Height | 1–256 | 64 | The display's pixels down. The longer of the two spans the canvas (see X and Y) |
-| `color` | Color | Cool White, Blue, Amber, Green | Cool White | The panel's colour, the port's four |
+| `color` | Color | Cool White, Blue, Amber, Green, RGB | RGB | The panel's colour: the port's four, each 1 bit a pixel, or RGB, 3 bits a pixel (see The picture) |
 | `grid` | Grid | Off, On | On | Whether unlit pixels show faintly |
 | `trail` | Trail | 0.1–10 s | 1 | How much of a values-only input is drawn, as Twoscilloscope's |
 
-Patches save Color as an index, so a new option is appended, never inserted.
+Patches save Color as an index, so a new option is appended, never inserted. RGB was appended as the fifth and made the default on 2026-12-12. Patches saved before it keep the colour they saved.
 
 **X and Y.** The pins are read as Twoscilloscope's are, by `XYInputs` (see Twoscilloscope's X and Y): a loop on either pin, values only, or nothing, which leaves the display blank. They are read every frame, so a values-only input keeps a trail of 60 points a second, though the display shows it 33 times a second. For each buffer, `_page()` does one pass of a sketch's loop: clear the buffer, draw, send.
 - **Strokes:** `findPieces()` gives the lit runs of the loop's blanking. Each is drawn as U8g2 lines from one sample to the next, and a run of one sample as a pixel.
-- **No colour:** the display has one bit a pixel, so the loop's colour lane is ignored, and every stroke is drawn in the panel's Color.
+- **No colour lane:** the loop's colour lane is ignored. In the 1-bit colours every stroke is drawn in the panel's Color, and in RGB in white, or in the picture's colours when one comes in (see The picture).
 - **Placing:** the loop's −1..1 is the canvas, which has the frame's shape (4:3 by default). It keeps its shape, and its centre is the display's. The display's longer side, Width or Height, spans the canvas's same side, and the other side is in proportion. A square display counts as wide. So the display shows the canvas at one scale. Where the canvas runs past the display it is cut off, and where it stops short the display is blank:
 
   | Display | The canvas, in display pixels | Shows |
@@ -1858,6 +1858,19 @@ Patches save Color as an index, so a new option is appended, never inserted.
 
 - **Cut lines:** a sample off the display still has its pixel, and a line to it is drawn whole. `drawPixel()` draws nothing off the display, which cuts the line at the display's edge.
 - **Edges:** samples are clamped to −1..1, the canvas's edges. One on the canvas's far edge goes to the canvas's last row or column, not the one past it, so an Oscillator's peak is not cut off where the canvas ends at the display's edge.
+
+**The picture.** The `in` port (`2d92`) takes video. On every buffer the display sends, `esp32ImageFrag` draws it into a buffer of a texel a display pixel. That buffer, not the strokes' own, is then the panel's texture:
+- **Sampling:** a display pixel shows the average of 4 × 4 taps over the part of the canvas it covers. The picture is placed as the strokes are: the canvas, of the frame's shape, is cut off or left with blank margins (see Placing).
+- **The palette:** RGB has 8 colours, Black (off), Red, Green, Blue, Yellow, Cyan, Magenta and White. They are the corners of the RGB cube, so the nearest of them is each channel rounded at a half. In a 1-bit colour a pixel is lit where the average's luma (BT.601) is at least a half.
+- **With strokes:** with nothing cabled to X or Y, the picture is the display. With either pin cabled, the strokes say which pixels are on, and the picture only colours them. A stroke pixel over black stays off, since Black is the palette's off.
+- **The pace:** the picture is sampled once a buffer, 33 times a second at most, as the display sends. While a picture comes in, the output is drawn for every buffer, since the picture may change at any time.
+- **The RGB panel:** `esp32RgbFrag` is `esp32Frag` with each of red, green and blue lit, haloed and white-hot as the 1-bit panel is, with `uColor` white. Both come from one template in `js/shaders/esp32.js`. They are two programs rather than a uniform branch, so the 1-bit panel's shader is byte for byte the port's (RuttEtra's `d` found that a select between two paths in one program moves edge pixels in Chrome on Metal; see RuttEtra Module). A white pixel in RGB looks as a lit one does in the 1-bit panel, untinted.
+
+Checked in headless Chrome on an M2 Max:
+- **The 1-bit colours:** against HEAD's module, in the same graph, with two Oscillators on X and Y and no picture, all four colours with Grid off and on match on every pixel over 48 frames, at pixel density 1 and 2.
+- **The palette:** a hue-by-brightness sweep gives only the 8 colours. Solid colours, one a channel near a half, give the expected colour on every pixel of 128 × 96, 128 × 64, 128 × 128 and 64 × 128 displays, with the 128 × 128 display's margins black.
+- **With strokes:** over solid red, every stroke pixel is red and every other is black. Over the sweep, each stroke pixel has the colour the picture alone gives there.
+- **The UI and patches:** a new node defaults to RGB, and RGB can be picked from the drop-down. Its value and the picture's cable save and load.
 
 An Aspect drop-down set the placing before: Fit kept the whole canvas inside the display, 85.3 × 64 pixels of 128 × 64, and Stretch filled the display. Its id, `9a5f`, is retired (see Patch IDs).
 
