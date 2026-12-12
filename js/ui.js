@@ -38,10 +38,10 @@ const MODULE_CATEGORIES = {
   'Control': ['Calculator', 'Color', 'Constant', 'Random', 'Remap', 'Skeleton'],
   'Effects': ['BooleanLogic', 'BufferSmear', 'Cyberlace', 'FilmGrain', 'GameBoy', 'Glitch', 'HSFlow', 'HyperCard', 'LuminanceDelay', 'Maelstrom', 'PixelVision', 'SpatialSlice', 'TVLines', 'UnrealBloom', 'VHSC', 'VideoToasting'],
   'Generative': ['Cloudy', 'Coils', 'Conway', 'Crystalline', 'GridGuys', 'LetterForms', 'Protozoa', 'SpiralGalaxy', 'Swarm', 'TimeTunnel', 'Whitney', 'Yellowtail'],
-  'Drawing': ['InkDrops', 'InkMarkers', 'WetPaint'],
+  'Drawing': ['InkDrops', 'InkMarkers', 'Latk', 'WetPaint'],
   'Emulation': ['DeeSeventySix', 'ESP32', 'NTSC', 'RuttEtra', 'SlowscanJam', 'Twoscilloscope'],
   'img2img': ['DepthAnything', 'InfrDrawings', 'Pix2Pix'],
-  'Formats': ['Latk', 'NAPLPS', 'Panorama', 'QTVR', 'VRML'],
+  'Formats': ['NAPLPS', 'Panorama', 'QTVR', 'VRML'],
   'Output': ['Monitor'],
 };
 
@@ -113,6 +113,7 @@ const MODULE_COLORS = {
   // - - - DRAWING - - -
   InkDrops: color_drawing,
   InkMarkers: color_drawing,
+  Latk: color_drawing,
   WetPaint: color_drawing,
   // - - - EMULATION - - -
   DeeSeventySix: color_emulation,
@@ -153,7 +154,6 @@ const MODULE_COLORS = {
   InfrDrawings: color_img2img,
   Pix2Pix: color_img2img,
   // - - - FORMATS - - -
-  Latk: color_formats,
   NAPLPS: color_formats,
   Panorama: color_formats,
   QTVR: color_formats,

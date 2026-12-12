@@ -1,7 +1,8 @@
 // Latk strokes on the canvas: projecting them through the camera, encoding
 // them as a loop of XY audio for the Latk module's X and Y outputs, and
-// packing them as a point stream for the segment shader. NAPLPS publishes its
-// drawing on X and Y outputs of its own the same way (polylinePieces, XYOutputs).
+// packing them as a point stream for the segment shader. NAPLPS and Image
+// publish their drawings on X and Y outputs of their own the same way
+// (polylinePieces, XYOutputs).
 // Twoscilloscope and ESP32 take a loop in on X and Y pins (XYInputs) and find
 // its strokes (findPieces).
 import { OrbitCamera } from './OrbitCamera.js';
